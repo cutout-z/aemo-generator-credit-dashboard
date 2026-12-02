@@ -2,8 +2,8 @@
   "files": [
     {
       "name": "constraint_aggregates.feather",
-      "sha256": "a81da0eedbdd190c91a4a722400e26e451cf939cee02d942d12fb1fb6635187e",
-      "size_bytes": 4628290
+      "sha256": "5c3cc2c3a166d3d0615da2f518cb7c64a8d388250999135d3c4e71d6dcdfb5bf",
+      "size_bytes": 4808146
     },
     {
       "name": "daily_aggregates.feather",
