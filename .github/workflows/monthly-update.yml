@@ -79,9 +79,9 @@ jobs:
 
   # Upload and deploy are separate jobs because deploy-pages can miss an artifact right after its
   # upload (actions/deploy-pages#451). The deploy job retries twice, only while no Pages
-  # deployment exists, and warns when an attempt failed. If every attempt fails, use "Re-run failed
-  # jobs" within 3 days (the artifact's retention), or run "Deploy to GitHub Pages" again from the
-  # Actions tab. "Re-run all jobs" uploads a second artifact and can fail on the duplicate.
+  # deployment exists, and warns when an attempt failed. If every attempt fails, run "Deploy to
+  # GitHub Pages" again from the Actions tab. Avoid re-running an old run: it can publish older
+  # files, upload a duplicate artifact, or (in monthly-update) run the pipeline again.
   build-pages:
     needs: update
     runs-on: ubuntu-latest
