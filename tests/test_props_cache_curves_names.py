@@ -141,14 +141,6 @@ _TINY = {"BANDAVAIL1": 1e-5, "BANDAVAIL2": 10.0, "BANDAVAIL3": 1e-4, "BANDAVAIL4
 _SUB_QUANTUM = {"BANDAVAIL1": 0.0006, "BANDAVAIL2": 0.0008}
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="bands 1e-5, 10, 1e-4, 5 MW emit cum_mw [0.0, 10.0, 10.0, 15.0], and 0.0006, 0.0008 MW emit "
-    "[0.001, 0.001]: a tranche below the 0.001 MW rounding quantum passes the 1e-9 skip but round(cum, 3) "
-    "puts it on the previous value, contradicting the docstring (zero-width bands are dropped). Proposed "
-    "fix: skip a tranche whose rounded cum equals the previous cum (a threshold such as inc < 0.0005 does "
-    "not fix the second case).",
-)
 @pytest.mark.parametrize("avail", [_TINY, _SUB_QUANTUM], ids=["tiny-first-band", "sub-quantum-pair"])
 def test_daily_cum_mw_strictly_increases(avail):
     cum = _one_day(avail)["cum_mw"].tolist()
@@ -157,41 +149,36 @@ def test_daily_cum_mw_strictly_increases(avail):
 
 
 # ---- E10: _safe_filename ----------------------------------------------------
-_REPLACED = "/#\\_"
-
-
-def _same_modulo_replacement(a: str, b: str) -> bool:
-    return len(a) == len(b) and all(
-        x == y or (x in _REPLACED and y in _REPLACED) for x, y in zip(a, b)
-    )
-
-
 @given(st.text(max_size=12))
 def test_safe_filename_output_has_no_path_hostile_chars(s):
     out = _safe_filename(s)
     assert not set(out) & set("/#\\")
-    assert len(out) == len(s)
-
-
-_ALPHA = "AB19/#\\_-"
-
-
-@given(st.text(alphabet=_ALPHA, max_size=6), st.data())
-def test_safe_filename_collides_iff_inputs_differ_only_in_replaced_chars(a, data):
-    """Honest part of injectivity: equal outputs exactly when inputs differ solely in replaced chars."""
-    mutated = "".join(data.draw(st.sampled_from(_REPLACED)) if c in _REPLACED else c for c in a)
-    b = data.draw(st.one_of(st.text(alphabet=_ALPHA, max_size=6), st.just(mutated)))
-    assert (_safe_filename(a) == _safe_filename(b)) == _same_modulo_replacement(a, b)
 
 
 @given(st.text(alphabet="AB19/#\\_-", max_size=6), st.text(alphabet="AB19/#\\_-", max_size=6))
 @example("A#1", "A_1")
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError,
-    reason="DUIDs 'A#1' and 'A_1' both map to 'A_1': _safe_filename is not injective, so two units "
-    "would overwrite one JSON file. Proposed fix: percent-encode '/', '#', '\\\\' and '_' "
-    "(or append a short hash of the raw DUID when the name was changed).",
-)
 def test_safe_filename_is_injective(a, b):
     assume(a != b)
     assert _safe_filename(a) != _safe_filename(b)
+
+
+@given(st.text(max_size=12))
+def test_safe_filename_decodes_back_to_the_duid(s):
+    """Percent-decoding (what the web server does to the page's encoded request) restores the DUID."""
+    from urllib.parse import unquote
+    assert unquote(_safe_filename(s)) == s
+
+
+def test_safe_filename_leaves_plain_names_alone():
+    assert _safe_filename("ADPBA1") == "ADPBA1"
+    assert _safe_filename("CALL_B_1") == "CALL_B_1"
+    assert _safe_filename("W/HOE#1") == "W%2FHOE%231"
+
+
+def test_page_encodes_the_index_file_key_when_fetching_generator_files():
+    """'%' and '#' are special in a URL, so every generator-file fetch must encodeURIComponent the key."""
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "docs" / "index.html").read_text()
+    fetches = [l for l in html.splitlines() if "data/generators/${" in l]
+    assert len(fetches) == 3
+    assert all("encodeURIComponent(" in l for l in fetches), fetches

@@ -1348,7 +1348,7 @@ async function selectGenerator(duid) {
         statusEl.textContent = 'Loading data…';
         statusEl.dataset.state = 'loading';
         statusEl.style.display = 'block';
-        const resp = await fetch(`data/generators/${fileKey}.json`, { signal: selectionAbort.signal });
+        const resp = await fetch(`data/generators/${encodeURIComponent(fileKey)}.json`, { signal: selectionAbort.signal });
         if (!resp.ok) {
             throw new Error(`HTTP ${resp.status} loading data for ${duid}`);
         }
@@ -1411,7 +1411,7 @@ function savedNameFor(duids) {
 const stationMembersCache = new Map();
 async function stationMembers(g) {
     if (!stationMembersCache.has(g.duid)) {
-        const resp = await fetch(`data/generators/${g.file || g.duid}.json`);
+        const resp = await fetch(`data/generators/${encodeURIComponent(g.file || g.duid)}.json`);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const d = await resp.json();
         stationMembersCache.set(g.duid, (d.duids || []).filter(unitEntry));
@@ -1642,7 +1642,7 @@ async function selectPortfolio(requested, name) {
     statusEl.dataset.state = 'loading';
     statusEl.style.display = 'block';
     const results = await Promise.allSettled(entries.map(g =>
-        fetch(`data/generators/${g.file || g.duid}.json`, { signal })
+        fetch(`data/generators/${encodeURIComponent(g.file || g.duid)}.json`, { signal })
             .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })));
     if (token !== selectionToken || signal.aborted) return;   // superseded while in flight
     results.forEach((r, i) => {
