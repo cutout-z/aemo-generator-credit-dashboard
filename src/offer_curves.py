@@ -769,11 +769,19 @@ def compute_offer_curves_daily(prices: pd.DataFrame, volumes: pd.DataFrame, mont
     rows = []
     for (duid, date) in pv.index.intersection(vv.index):
         cum = 0.0
+        prev_rounded = 0.0
         for i in range(1, 11):
             inc = float(vv.loc[(duid, date), f"BANDAVAIL{i}"])
             if inc <= 1e-9:
                 continue
             cum += inc
+            # A tranche below the 0.001 MW rounding quantum would publish the same
+            # cum_mw as the band before it (a zero-width band): drop it. The
+            # unrounded running sum still carries it, so tiny tranches that add up
+            # to a visible step are not lost.
+            if round(cum, 3) == prev_rounded:
+                continue
+            prev_rounded = round(cum, 3)
             rows.append({
                 "duid": duid,
                 "month": month,

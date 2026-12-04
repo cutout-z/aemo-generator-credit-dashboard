@@ -106,8 +106,16 @@ def _add_loss_adjusted_revenue(monthly_doc: dict, monthly_data: pd.DataFrame) ->
 
 
 def _safe_filename(duid: str) -> str:
-    """Sanitize DUID for use as a filename (replace / # etc.)."""
-    return duid.replace("/", "_").replace("#", "_").replace("\\", "_")
+    """Sanitize a DUID for use as a filename, injectively.
+
+    Path-hostile characters ('/', '#', backslash) and '%' itself are percent-encoded, so
+    two different DUIDs never share a file ('A#1' -> 'A%231', 'A_1' stays 'A_1'). Names with
+    none of those characters are unchanged. The page reads the name from index.json's
+    "file" field and must encodeURIComponent it, because '%' and '#' are special in a URL.
+    """
+    return (
+        duid.replace("%", "%25").replace("/", "%2F").replace("#", "%23").replace("\\", "%5C")
+    )
 
 
 def _text(value, default: str = "") -> str:
