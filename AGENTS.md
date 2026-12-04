@@ -301,8 +301,9 @@ theme-flip breakage. Exit code 1 means something is wrong; it must be 0 before y
   turn it on at the end means the page keeps two competing resets — the brief's step 1 covers this.
 - **`BIDPEROFFER_D` `BANDAVAIL` tranches are incremental** (each band adds MW to the one before): a bid stack
   needs a running sum, and treating them as cumulative gives impossible decreasing stacks.
-- **DUIDs can contain `/` and `#`** (`W/HOE#1`, `TARONG#1`): never use a raw DUID as a filename. Offer-curve
-  files map only `/` (`src/offer_curves.py`) and `docs/index.html` mirrors that; change both together.
+- **DUIDs can contain `/` and `#`** (`W/HOE#1`, `TARONG#1`): never use a raw DUID as a filename. Generator and
+  offer-curve files share one injective name, `_safe_filename` (`src/generate_json.py`), published as index.json's
+  `file`; `docs/index.html` fetches both by that key, URI-encoded (`offerCurveUrl`).
 - **Same-region FCAS blocks are regional averages, not duplicates** (`"scope": "regional_average"`); don't
   re-flag two DUIDs in one region for identical FCAS figures.
 - **nemosis brings only its default columns** (`nemosis.defaults.table_columns[<table>]`): asking for

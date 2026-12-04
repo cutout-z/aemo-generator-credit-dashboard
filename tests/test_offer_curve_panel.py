@@ -89,7 +89,7 @@ def _published_curve_units() -> list[dict]:
         if entry.get("type") == "station":
             continue
         duid = entry["duid"]
-        curve_path = OFFER_CURVES_DIR / f"{duid}.json"
+        curve_path = OFFER_CURVES_DIR / f"{entry['file']}.json"   # the writer's and the page's name, never the raw DUID
         if not curve_path.exists():
             continue
         doc = json.loads((GENERATORS_DIR / f"{entry['file']}.json").read_text())
