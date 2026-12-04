@@ -39,6 +39,7 @@ from .download_bids import (
     offer_dedupe_keys,
 )
 from .interval_days import interval_calendar_day, interval_month, interval_trading_day_str
+from .generate_json import _safe_filename, prune_orphan_files
 from .semantic_publish import write_json_if_facts_changed
 
 logger = logging.getLogger(__name__)
@@ -824,7 +825,11 @@ def _day_stacks(grp: pd.DataFrame) -> list[dict]:
 def write_offer_curve_files(
     curves: pd.DataFrame, docs_data_dir: str, load_curves: pd.DataFrame | None = None,
 ) -> int:
-    """Write compact per-DUID day-stack JSONs: docs/data/offer_curves/{DUID}.json.
+    """Write compact per-DUID day-stack JSONs: docs/data/offer_curves/{name}.json.
+
+    ``name`` is the generator files' ``_safe_filename(duid)`` (one injective rule; the page
+    fetches by index.json's "file" key). Files this run did not write (an old-scheme name such
+    as ``TARONG#1.json``, a unit no longer published) are pruned like orphan generator files.
 
     ``load_curves`` (the charging side's daily stacks, same columns): a unit
     that has them gains a ``load_days`` list beside ``days``; every other
@@ -845,9 +850,11 @@ def write_offer_curve_files(
     load_by_duid = {}
     if load_curves is not None and not load_curves.empty:
         load_by_duid = dict(tuple(load_curves.sort_values(["date", "price"]).groupby("duid")))
+    written: set[str] = set()
     for duid, grp in curves.sort_values(["date", "price"]).groupby("duid"):
-        # Sanitize path-hostile characters (some DUIDs contain '/' or '#')
-        safe = str(duid).replace("/", "_")
+        # Some DUIDs contain '/' or '#': the same injective name as the unit's generator file.
+        safe = _safe_filename(str(duid))
+        written.add(f"{safe}.json")
         payload = {"scope": "offer_based_estimate", "updated": stamp, "days": _day_stacks(grp)}
         if duid in load_by_duid:
             payload["load_days"] = _day_stacks(load_by_duid[duid])
@@ -863,4 +870,5 @@ def write_offer_curve_files(
         "Wrote %d per-DUID offer-curve file(s) to %s (%d unchanged — stamp not bumped)",
         n, out_dir, unchanged,
     )
+    prune_orphan_files(out_dir, written)
     return n

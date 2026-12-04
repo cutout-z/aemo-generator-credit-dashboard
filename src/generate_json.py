@@ -785,7 +785,7 @@ def generate_all(
 
 
 def prune_orphan_files(gen_dir: str | Path, written: set[str], *, market: str = "NEM") -> list[str]:
-    """Delete this market's generator/station files that this run did not write.
+    """Delete this market's generator/station (or offer-curve) files that this run did not write.
 
     Nothing reads them (the page only opens files named in index.json) and
     nothing updates them, so they are stale copies: 450 GENSETID-era unit stubs,
@@ -795,7 +795,7 @@ def prune_orphan_files(gen_dir: str | Path, written: set[str], *, market: str = 
     that do not parse, are left alone. Returns the removed file names.
     """
     if not written:
-        logger.warning("No generator files written this run; orphan pruning skipped")
+        logger.warning("No files written to %s this run; orphan pruning skipped", gen_dir)
         return []
     removed: list[str] = []
     for path in sorted(Path(gen_dir).glob("*.json")):
@@ -811,8 +811,8 @@ def prune_orphan_files(gen_dir: str | Path, written: set[str], *, market: str = 
         path.unlink()
         removed.append(path.name)
     if removed:
-        logger.info("Removed %d orphan generator/station files (e.g. %s)",
-                    len(removed), ", ".join(removed[:5]))
+        logger.info("Removed %d orphan file(s) from %s (e.g. %s)",
+                    len(removed), gen_dir, ", ".join(removed[:5]))
     return removed
 
 

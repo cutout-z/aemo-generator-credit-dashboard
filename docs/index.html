@@ -1295,6 +1295,13 @@ function renderKPIs(data) {
     foot.hidden = false;
 }
 
+// A unit's offer-curve file has its generator file's name: index.json's "file" key (the build's
+// _safe_filename), URI-encoded because '%' and '#' are special in a URL.
+function offerCurveUrl(duid) {
+    const g = generators.find((x) => x.duid === duid);
+    return 'data/offer_curves/' + encodeURIComponent((g && g.file) || duid) + '.json';
+}
+
 async function selectGenerator(duid) {
     searchDropdown.classList.remove('visible');
     window.location.hash = duid;
@@ -2365,7 +2372,7 @@ function renderCharts(data) {
         const duid = (data.duid || '').trim();
         if (duid) {
             const ocToken = selectionToken;
-            fetch('data/offer_curves/' + encodeURIComponent(duid.replace(/\//g, '_')) + '.json',
+            fetch(offerCurveUrl(duid),
                   { signal: selectionAbort ? selectionAbort.signal : undefined })
                 .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
                 .then((doc) => {
