@@ -4,7 +4,7 @@ Read this before touching anything. The design brief (`BRIEF.md`) says *what* to
 work here is allowed to happen.
 
 <!-- BEGIN agent-contracts:family -->
-<!-- source: family/AGENTS.family.md sha256:4ac117338e00 — edit in cutout-z/agent-contracts, not here -->
+<!-- source: family/AGENTS.family.md sha256:38f7d7ed6209 — edit in cutout-z/agent-contracts, not here -->
 ## Family conventions (every repo, every agent)
 
 *Generated from `agent-contracts/family/AGENTS.family.md`. Edit it there, never here: a drift check
@@ -52,11 +52,16 @@ permission (e.g. "the agent merges to `main` once `check.sh` is green"). It coun
 actions and the agents it names, only in the repo whose contract records it, and only as that text
 stands on `origin/main` when you start. It never covers adding, widening or rewording a standing
 permission, or any other change to `AGENTS.md` or this block: those need the owner's yes in the
-current session, and so does any widening of a harness's permissions. One kind of `AGENTS.md`
-change needs no yes: outside the stamped blocks, correcting a count, a path or a name to match what
-you checked by running or reading the code, with that check in the commit message. A sentence that
-says what an agent, a tool or a check does or may do is a rule, even when it reads as a fact, and a
-rule needs the yes.
+current session, and so does any widening of a harness's permissions. One kind of change
+needs no yes: outside the stamped blocks, correcting a statement of fact in `AGENTS.md`, a README or
+any other doc (a count, a path, a name, a version, a file layout, a deploy trigger, what code does
+today) to match what you checked by running or reading the code or the live state, with that check
+in the commit message. A line describing an instrument (a gate, a test, a verify step) or a
+scheduled job's timing stays outside this: it changes with the instrument or the job, the way that
+kind of change lands. Make the correction whenever you find the mismatch, as part of your change or
+a small one of its own; the owner ruled on 2026-12-06 that these fixes are always a yes, so they are
+never a decision to raise. A sentence that says what an agent, a tool or a check does or may do is a
+rule, even when it reads as a fact, and a rule needs the yes.
 
 **Fix on sight.** A defect you notice while working that one small commit fixes (a stale fact, a
 typo, a broken link) goes into the change you are making, before that change's review, and lands
@@ -105,7 +110,9 @@ handback notes get copied and published.
   it wasn't rendered and why). "Should work" is not a status (adapted from obra/superpowers
   `verification-before-completion`).
 - For a fix, show its test fails with the fix reverted and passes with it applied; otherwise nothing
-  shows the test exercises the fix.
+  shows the test exercises the fix. Run the reverted side in a scratch worktree at the base commit
+  with only the new test copied in, and leave your working copy as it is: a file swapped behind the
+  edit tool makes its next write fail with "File has been modified since read".
 - Don't relay another agent's or subagent's numbers. Re-run or read the evidence yourself: a relayed
   number can't be traced, and you are the one signing the handback.
 - A repo's **verify recipe** is the end-to-end check its `AGENTS.md` names: the steps that run the
