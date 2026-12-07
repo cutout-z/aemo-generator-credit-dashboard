@@ -1,8 +1,8 @@
 {
  "guards": {
-  "daily_age_days": 36,
+  "daily_age_days": 37,
   "daily_freshness": "pass",
-  "monthly_age_days": 36,
+  "monthly_age_days": 37,
   "monthly_freshness": "pass"
  },
  "outputs": {
@@ -10,14 +10,14 @@
   "processed_cache_snapshot": true
  },
  "run": {
-  "finished_utc": "2026-12-06T21:26:28Z",
+  "finished_utc": "2026-12-07T21:19:40Z",
   "mode": "incremental",
   "months_back": 2,
   "problems": [
    "aer_qa: degraded \u2014 AER edition 2026Q2 older than expected 2026Q3"
   ],
   "result": "degraded",
-  "started_utc": "2026-12-06T21:15:05Z"
+  "started_utc": "2026-12-07T21:15:07Z"
  },
  "schema_version": 1,
  "sources": {
@@ -87,7 +87,7 @@
    "attempted_months": 1,
    "details": {
     "draft_fy": null,
-    "last_modified": "Sun, 06 Dec 2026 04:45:51 GMT",
+    "last_modified": "Mon, 07 Dec 2026 17:01:44 GMT",
     "source": "download"
    },
    "error": null,
