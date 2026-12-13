@@ -6,18 +6,18 @@
   "monthly_freshness": "pass"
  },
  "outputs": {
-  "generator_files": 574,
+  "generator_files": 581,
   "processed_cache_snapshot": true
  },
  "run": {
-  "finished_utc": "2026-12-13T21:19:34Z",
+  "finished_utc": "2026-12-13T21:54:31Z",
   "mode": "incremental",
   "months_back": 2,
   "problems": [
    "aer_qa: degraded \u2014 AER edition 2026Q2 older than expected 2026Q3"
   ],
   "result": "degraded",
-  "started_utc": "2026-12-13T21:15:03Z"
+  "started_utc": "2026-12-13T21:50:02Z"
  },
  "schema_version": 1,
  "sources": {
