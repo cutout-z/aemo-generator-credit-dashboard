@@ -58,8 +58,14 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
         if _cache_is_valid(cached):
             logger.info("Loading cached generator metadata")
             # A cache written before an override was added still holds the
-            # registered figure; the corrections apply on every load.
-            return _apply_capacity_overrides(cached)
+            # registered figure; the corrections apply on every load, and the
+            # cache is rewritten when they change it, so the processed-cache
+            # copy published from it carries the corrected figure too.
+            registered = cached["CAPACITY_MW"].copy()
+            cached = _apply_capacity_overrides(cached)
+            if not cached["CAPACITY_MW"].equals(registered):
+                cached.to_feather(feather_path)
+            return cached
         logger.warning(
             "Cached generator metadata is invalid (rows outside the five NEM "
             "regions — GENSETID-era build). Rebuilding from Registration List."

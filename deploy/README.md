@@ -25,7 +25,7 @@ per-lane `PIPELINE_ARGS`:
 | Daily market data | `--months-back 2 --refresh-mlf --skip-constraints` | Reprocess recent SCADA, dispatch prices, dispatch load, FCAS, and pick up small MLF tracker changes. |
 | Weekly reference data | `--months-back 2 --refresh-metadata --refresh-mlf --skip-constraints` | Refresh AEMO registration/metadata and MLF tracker without a full 5-year rebuild. |
 | Annual MLF lane | `--skip-scada --skip-constraints --refresh-mlf` | Force a lightweight MLF refresh around annual final MLF publication without touching SCADA or constraints. |
-| Monthly constraints (`env.constraints.example`) | `--skip-scada --skip-fcas-factors --skip-offer-factors --skip-geninfo --skip-network-outages --skip-aer-qa --months-back 2` | Refresh binding-constraint hours. Runs only the constraint step on top of the cached history: fetches every month after the newest cached one, re-pulls GENCONDATA / SPDCONNECTIONPOINTCONSTRAINT when their cache is older than 25 days, and **exits non-zero** when the constraints source is not ok (the `run_status.json` it wrote on the NAS disk says why; nothing is committed). The first run (2026-10-06) could not load those two tables, exited 0, and left the published constraint data ending 2026-03. |
+| Monthly constraints (`env.constraints.example`) | `--skip-scada --skip-fcas-factors --skip-offer-factors --skip-geninfo --skip-network-outages --skip-aer-qa --months-back 2` | Refresh binding-constraint hours. Runs only the constraint step on top of the cached history: fetches every month after the newest cached one, re-pulls GENCONDATA / SPDCONNECTIONPOINTCONSTRAINT when their cache is older than 25 days, and **exits non-zero** when the constraints source is not ok (nothing is committed; the run's `run_status.json`, marked failed, is kept in `.git/run-update/failed-run/`, see "Failed runs" below). The first run (2026-10-06) could not load those two tables, exited 0, and left the published constraint data ending 2026-03. |
 
 The daily and weekly lanes skip constraints on purpose: a missing
 `data/gencondata.feather` makes the constraint step pull GENCONDATA history
@@ -43,6 +43,37 @@ retired VPS-era `run-vps-update.sh` in the 2026-09 cleanup). Each lane runs the
 full test suite and commits/pushes only when `docs/data` changed, and the
 script self-heals a rewritten `main`: if `git pull --ff-only` is impossible it
 resets onto the fetched remote instead of exiting 128.
+
+## Failed runs
+
+Any non-zero exit after the clone's lock is taken (the sync, the pipeline and
+its guards, the test gate, the publish check, the commit or the push) leaves a
+record in the clone's `.git/run-update/`, where no git command or restore
+touches it:
+
+- `last-failure.json`: `{"result": "failed", "stage", "exit_code",
+  "finished_utc", "head"}`. A later passing run leaves it in place (each run
+  prints it first as `Last recorded failure:`); only a later failure replaces it.
+- `failures.log`: one line per failed run, the last 200.
+- `failed-run/run_status.json`: the run's own manifest, when it wrote one,
+  with `run.result` `failed` and `gate: failed — stage <stage> exited <code>;
+  not published` first in `run.problems`.
+- `rejected-docs-data.tar.gz`: the files the run changed or added under
+  `docs/data` (one archive, replaced by the next failure).
+
+Then `docs/data` goes back to the clone's last commit, untracked files there
+included (never ignored files, nothing outside `docs/data`), and the run exits
+with the failing command's code. The next run reads that folder as its
+baseline (the continuity guard, the last-known-good fallbacks and the
+processed-cache restore), so a rejected run must not stay there. Each run also
+does this restore before it syncs, for a clone a run left dirty before this
+record existed. The publish check refuses a `run_status.json` that is missing,
+unreadable or marked failed. A rejected push keeps its local commit, and the
+next run pushes it with its own.
+
+The published copy keeps the last run that passed; the page dates its data from
+that copy and reads **Stale**, with the reasons under the app bar, when the run
+is more than 36 hours old or the next month is overdue.
 
 ## Raw Cache Retention
 

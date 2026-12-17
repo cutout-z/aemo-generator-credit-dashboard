@@ -8,6 +8,9 @@ RUN_TESTS="${RUN_TESTS:-1}"
 PUSH_CHANGES="${PUSH_CHANGES:-1}"
 RUN_RAW_CACHE_PRUNE="${RUN_RAW_CACHE_PRUNE:-1}"
 COMMIT_MESSAGE_PREFIX="${COMMIT_MESSAGE_PREFIX:-Update AEMO generator credit data}"
+# A failed run's record, kept inside the clone's .git so that neither the
+# docs/data restore below nor any git command touches it.
+RUN_STATE_DIR="${RUN_STATE_DIR:-${APP_DIR}/.git/run-update}"
 
 # One run per clone at a time. The daily, reference, constraints and mlf lanes
 # all run this script on the SAME clone, venv and nemosis cache, but the NAS
@@ -31,6 +34,71 @@ fi
 
 cd "${APP_DIR}"
 
+# docs/data is the published dataset, and the next run reads this clone's copy
+# as its baseline: the continuity guard, the last-known-good fallbacks and the
+# processed-cache restore all read the working tree. A failed run must not
+# leave its rejected files there. Keep them aside (one archive, replaced each
+# time), then put docs/data back to the last commit, untracked files included.
+# Only docs/data, and never -x: ignored files stay.
+restore_docs_data() {
+  local why="$1" kept
+  git reset -q -- docs/data
+  kept="$(git ls-files --modified --others --exclude-standard -- docs/data | wc -l | tr -d ' ')"
+  if [[ "${kept}" -eq 0 ]]; then
+    return 0
+  fi
+  mkdir -p "${RUN_STATE_DIR}"
+  git ls-files -z --modified --others --exclude-standard -- docs/data \
+    | while IFS= read -r -d '' f; do if [[ -e "${f}" ]]; then printf '%s\0' "${f}"; fi; done \
+    | tar -czf "${RUN_STATE_DIR}/rejected-docs-data.tar.gz" --null -T - \
+    || echo "WARN: could not keep the rejected docs/data files aside" >&2
+  echo "Restoring docs/data to $(git rev-parse --short HEAD) (${why}); ${kept} changed paths kept in ${RUN_STATE_DIR}/rejected-docs-data.tar.gz"
+  git checkout -- docs/data
+  git clean -fdq -- docs/data
+}
+
+# Every non-zero exit after the lock is recorded with its stage and exit code
+# in ${RUN_STATE_DIR}: last-failure.json (replaced only by a later failure),
+# failures.log (the last 200), and, when the run wrote one, its own manifest
+# marked failed in failed-run/run_status.json. Then docs/data is restored, and
+# the run exits with the failing command's code.
+stage="sync"
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  if [[ "${rc}" -eq 0 ]]; then
+    exit 0
+  fi
+  set +e
+  local when head
+  when="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  head="$(git rev-parse --short HEAD 2>/dev/null)"
+  echo "FAILED: stage ${stage} exited ${rc}." >&2
+  mkdir -p "${RUN_STATE_DIR}"
+  printf '{"result": "failed", "stage": "%s", "exit_code": %d, "finished_utc": "%s", "head": "%s"}\n' \
+    "${stage}" "${rc}" "${when}" "${head}" > "${RUN_STATE_DIR}/last-failure.json"
+  printf '%s stage=%s exit=%d head=%s\n' "${when}" "${stage}" "${rc}" "${head}" >> "${RUN_STATE_DIR}/failures.log"
+  tail -n 200 "${RUN_STATE_DIR}/failures.log" > "${RUN_STATE_DIR}/failures.log.tmp" \
+    && mv "${RUN_STATE_DIR}/failures.log.tmp" "${RUN_STATE_DIR}/failures.log"
+  rm -rf "${RUN_STATE_DIR}/failed-run"
+  if [[ -f docs/data/run_status.json ]] && ! git diff --quiet HEAD -- docs/data/run_status.json; then
+    mkdir -p "${RUN_STATE_DIR}/failed-run"
+    cp docs/data/run_status.json "${RUN_STATE_DIR}/failed-run/run_status.json"
+    "${PYTHON}" -m src.run_status mark-failed "${RUN_STATE_DIR}/failed-run" "stage ${stage} exited ${rc}" \
+      || echo "WARN: could not mark ${RUN_STATE_DIR}/failed-run/run_status.json failed" >&2
+  fi
+  restore_docs_data "failed run" || echo "WARN: could not restore docs/data" >&2
+  exit "${rc}"
+}
+trap on_exit EXIT
+
+if [[ -f "${RUN_STATE_DIR}/last-failure.json" ]]; then
+  echo "Last recorded failure: $(cat "${RUN_STATE_DIR}/last-failure.json")"
+fi
+# A run that failed before this record existed (15 and 16 Dec 2026) left its
+# files in docs/data; start from the last commit whatever the last run did.
+restore_docs_data "left by an earlier run"
+
 git fetch origin main
 git checkout main
 # Self-heal: this clone only ever holds regeneratable pipeline data commits, so
@@ -42,6 +110,7 @@ if ! git pull --ff-only origin main; then
   git reset --hard origin/main
 fi
 
+stage="pipeline"
 "${PYTHON}" -m src.main ${PIPELINE_ARGS}
 
 if [[ "${RUN_TESTS}" == "1" ]]; then
@@ -49,20 +118,15 @@ if [[ "${RUN_TESTS}" == "1" ]]; then
   # settled-history guard, station aggregation, processed cache, intermittent
   # quality. Previously only test_outputs.py ran; the other four existed but
   # were never executed by the daily lane.
-  # A failing gate is recorded in this clone's docs/data/run_status.json
-  # (run.result "failed") and the run stops with pytest's exit code, before
-  # anything is added, committed or pushed: the published copy keeps the last
-  # run that passed, and the page dates itself from that copy.
-  tests_rc=0
-  "${PYTHON}" -m pytest tests/ -v || tests_rc=$?
-  if [[ "${tests_rc}" -ne 0 ]]; then
-    "${PYTHON}" -m src.run_status mark-failed docs/data "test gate failed (pytest exit ${tests_rc})" \
-      || echo "WARN: could not record the failure in docs/data/run_status.json" >&2
-    exit "${tests_rc}"
-  fi
+  # A failing gate stops the run before anything is added, committed or
+  # pushed: the published copy keeps the last run that passed, and the page
+  # dates itself from that copy.
+  stage="tests"
+  "${PYTHON}" -m pytest tests/ -v
 fi
 
-# A manifest marked failed (left by an earlier run's gate) is never published.
+# A manifest that is missing, unreadable or marked failed is never published.
+stage="publish-check"
 "${PYTHON}" -m src.run_status check-publishable docs/data
 
 # Raw-cache prune runs AFTER the publish (and on no-change days, which are
@@ -75,6 +139,7 @@ prune_raw_cache() {
   fi
 }
 
+stage="commit"
 git add docs/data/
 
 if git diff --cached --quiet; then
@@ -90,6 +155,7 @@ git config user.email "${GIT_AUTHOR_EMAIL:-aemo-nas-bot@users.noreply.github.com
 git commit -m "${COMMIT_MESSAGE_PREFIX} $(TZ=AEST-10 date +%Y-%m-%d)"
 
 if [[ "${PUSH_CHANGES}" == "1" ]]; then
+  stage="push"
   git push origin main
 else
   echo "PUSH_CHANGES=0; commit created but not pushed."

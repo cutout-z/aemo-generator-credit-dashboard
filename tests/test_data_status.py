@@ -47,7 +47,7 @@ def test_overdue_month_reads_stale_even_with_a_recent_run():
     # November ended 30 Nov; 35 days later it is still within AEMO's publication window.
     assert not _status(fresh_run % "2027-01-04T00:00:00Z", "2027-01-04T06:00:00Z")["stale"]
     s = _status(fresh_run % "2027-01-05T21:00:00Z", "2027-01-06T01:00:00Z")
-    assert s["stale"] and s["reasons"] == ["Nov 2026 is published by AEMO but not here yet"]
+    assert s["stale"] and s["reasons"] == ["Nov 2026 is expected from AEMO by now but not here yet"]
 
 
 def test_older_manifest_month_comes_from_the_freshness_guard_age():
@@ -63,7 +63,27 @@ def test_no_manifest_shows_nothing():
     assert _status("{run: {}}", "2026-12-15T12:00:00Z") is None
 
 
+def _view(status: str):
+    return run(["dataStatusView", "fmtMonthLong"], f"dataStatusView({status})", prelude=_prelude())
+
+
+def test_a_missing_or_unreadable_manifest_says_the_status_is_unavailable():
+    v = _view("null")
+    assert v["html"] == "Update status unavailable" and not v["stale"] and v["note"] == ""
+
+
+def test_stale_reasons_are_shown_in_words_not_only_on_hover():
+    v = _view("{through: '2026-10', updated: '15 Dec 2026', stale: true, "
+              "reasons: ['the last update ran 2 days ago (the update runs daily)']}")
+    assert v["note"] == "Stale data: the last update ran 2 days ago (the update runs daily)."
+    assert "Stale: data to Oct 2026" in v["html"] and "Updated 15 Dec 2026" in v["html"]
+    fresh = _view("{through: '2026-10', updated: '15 Dec 2026', stale: false, reasons: []}")
+    assert fresh["note"] == "" and fresh["html"].startswith('<span class="flex items-center gap-1.5">Data to Oct 2026')
+
+
 def test_status_line_is_wired():
     page = PAGE.read_text()
-    assert 'id="dataStatus"' in page
-    assert "renderDataStatus(dataStatus(m, Date.now()));" in page
+    assert 'id="dataStatus"' in page and 'id="dataStaleNote"' in page
+    # A fetch or JSON error renders "unavailable" too, not the placeholder.
+    assert "r.ok ? r.json() : null).catch(() => null).then(m => {\n    renderDataStatus(dataStatus(m, Date.now()));" in page
+    assert "note.hidden = !v.note;" in page

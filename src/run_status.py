@@ -55,9 +55,10 @@ STATUS_DEGRADED = "degraded"
 STATUS_ERROR = "error"
 STATUS_SKIPPED = "skipped"
 ALL_STATUSES = (STATUS_OK, STATUS_DEGRADED, STATUS_ERROR, STATUS_SKIPPED)
-# run.result only: the lane's test gate failed after the pipeline wrote this
+# run.result only: the run failed at some stage after the pipeline wrote this
 # manifest (deploy/run-update.sh, mark_run_failed). A failed run is never
-# published, so this value lives only in the lane clone's working tree.
+# published: this value lives only in the copy the lane keeps in
+# .git/run-update/failed-run.
 RUN_RESULT_FAILED = "failed"
 RUN_RESULTS = ALL_STATUSES + (RUN_RESULT_FAILED,)
 
@@ -419,12 +420,12 @@ def manifest_alerts(manifest_path: str | Path) -> list[str]:
 
 
 def mark_run_failed(docs_data_dir: str | Path, reason: str) -> Path:
-    """Record in this run's manifest that the lane's test gate failed.
+    """Mark a failed run's manifest failed, with the reason first in run.problems.
 
-    deploy/run-update.sh calls this when pytest fails after the pipeline wrote
-    run_status.json, then exits with pytest's code before `git add`: the
-    clone's copy reads ``failed`` with the reason first in run.problems, and
-    the published copy keeps the last run that passed.
+    deploy/run-update.sh calls this on a copy kept outside docs/data
+    (.git/run-update/failed-run) when a run that wrote run_status.json then
+    fails at any stage; docs/data itself goes back to the last commit, so the
+    published copy keeps the last run that passed.
     """
     path = Path(docs_data_dir) / RUN_STATUS_FILENAME
     manifest = load_run_manifest(path)
@@ -436,22 +437,32 @@ def mark_run_failed(docs_data_dir: str | Path, reason: str) -> Path:
     return write_run_manifest(manifest, docs_data_dir)
 
 
-def run_marked_failed(docs_data_dir: str | Path) -> bool:
-    """True when the manifest in docs_data_dir says the run failed its gate."""
-    manifest = load_run_manifest(Path(docs_data_dir) / RUN_STATUS_FILENAME)
-    return bool(manifest) and manifest["run"].get("result") == RUN_RESULT_FAILED
+def publish_refusal(docs_data_dir: str | Path) -> str | None:
+    """Why docs_data_dir must not be published, or None when it may be.
+
+    A manifest that is missing, unreadable or invalid is refused like one
+    marked failed: the page dates the data from it, so a publish without a
+    valid manifest would leave the page dating new data from an old run.
+    """
+    path = Path(docs_data_dir) / RUN_STATUS_FILENAME
+    manifest = load_run_manifest(path)
+    if manifest is None:
+        return f"{path} is missing, unreadable or invalid"
+    if manifest["run"].get("result") == RUN_RESULT_FAILED:
+        return f"{path} says the run failed"
+    return None
 
 
 def _cli(argv: list[str]) -> int:
     """`python -m src.run_status mark-failed <docs/data> <reason>` or
-    `python -m src.run_status check-publishable <docs/data>` (exit 1 when failed)."""
+    `python -m src.run_status check-publishable <docs/data>` (exit 1 unless publishable)."""
     if len(argv) == 3 and argv[0] == "mark-failed":
         mark_run_failed(argv[1], argv[2])
         return 0
     if len(argv) == 2 and argv[0] == "check-publishable":
-        if run_marked_failed(argv[1]):
-            print(f"REFUSING TO PUBLISH: {argv[1]}/{RUN_STATUS_FILENAME} says the run failed its gate",
-                  file=sys.stderr)
+        refusal = publish_refusal(argv[1])
+        if refusal:
+            print(f"REFUSING TO PUBLISH: {refusal}", file=sys.stderr)
             return 1
         return 0
     print(_cli.__doc__, file=sys.stderr)
