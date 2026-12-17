@@ -324,7 +324,7 @@
                         <dd class="text-ink" id="genTech"></dd>
                     </div>
                     <div class="meta-item flex items-baseline gap-1.5">
-                        <dt class="text-faint">Nameplate</dt>
+                        <dt class="text-faint">Capacity</dt>
                         <dd class="num text-ink" id="genCapacity"></dd>
                     </div>
                     <div class="meta-item flex min-w-0 items-baseline gap-1.5" id="genConnectionItem">
@@ -418,7 +418,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">CF = MWh_actual / (MW_nameplate × hours_in_month)</div>
-                        Ratio of actual output to theoretical maximum. Dashed line at 25% as a reference benchmark.
+                        Ratio of actual output to theoretical maximum. Dashed line at 25% as a reference benchmark. MW_nameplate is the registered capacity in AEMO’s Registration List; when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it.
                         <div class="tooltip-caveat">Low CF may reflect weather, curtailment, outages, or commissioning ramp-up.</div>
                     </div>
                 </div>
@@ -1340,7 +1340,7 @@ async function selectGenerator(duid) {
     document.getElementById('genDUID').textContent = isStation ? `${gen.duid_count} DUIDs` : gen.duid;
     document.getElementById('genRegion').textContent = gen.region;
     document.getElementById('genTech').textContent = gen.technology;
-    document.getElementById('genCapacity').textContent = gen.capacity_mw ? `${gen.capacity_mw} MW` : 'N/A';
+    document.getElementById('genCapacity').innerHTML = capacityHTML(gen);
     document.getElementById('genConnection').textContent = gen.connection_point || '—';
 
     // Hide curtailment panels for non-solar/wind
@@ -1363,6 +1363,8 @@ async function selectGenerator(duid) {
         if (token !== selectionToken) return; // superseded while in flight
         renderCharts(data);
         renderKPIs(data);
+        // The index row has no Gen Info block; the unit's file does.
+        document.getElementById('genCapacity').innerHTML = capacityHTML(data);
         // Download controls only for an accepted, rendered payload
         document.getElementById('downloadButtons').style.display = 'flex';
         statusEl.style.display = 'none';
@@ -1923,6 +1925,43 @@ function constraintLagMonth(asof, data) {
     if (!asof || !/^\d{4}-\d{2}$/.test(asof) || !gm || !gm.length) return '';
     const idx = l => parseInt(l.slice(0, 4), 10) * 12 + parseInt(l.slice(5, 7), 10) - 1;
     return idx(gm[gm.length - 1]) - idx(asof) > 2 ? asof : '';
+}
+
+// The page's capacity is the Registration List's registered capacity (Reg Cap), the
+// basis of capacity factor. AEMO's Generation Information register gives its own
+// capacity per unit, and for many batteries and solar farms the two differ: the
+// Registration List also carries a lower Max Cap, so it is not a double count
+// (LIMBESS1 registered 141 MW, Gen Info 50 MW). Show both and flag a gap of 20%
+// or more, with what CF would read on the other basis (credit-20261217-4).
+function capacityCrossCheck(gen) {
+    const GAP = 1.2;
+    const reg = Number(gen && gen.capacity_mw);
+    const units = (gen && gen.gen_info && Array.isArray(gen.gen_info.units)) ? gen.gen_info.units : [];
+    const caps = units.map(u => u && u.capacity_mw).filter(v => typeof v === 'number' && isFinite(v));
+    const genInfo = caps.reduce((a, v) => a + v, 0);
+    if (!(reg > 0) || !(genInfo > 0)) return null;
+    const ratio = reg / genInfo;
+    return {
+        reg, genInfo: Math.round(genInfo * 10) / 10, ratio,
+        gap: ratio >= GAP || ratio <= 1 / GAP,
+        edition: gen.gen_info.edition || null,
+    };
+}
+
+function capacityHTML(gen) {
+    if (!gen || !gen.capacity_mw) return 'N/A';
+    let html = esc(gen.capacity_mw) + ' MW <span class="text-faint">registered</span>';
+    const x = capacityCrossCheck(gen);
+    if (!x) return html;
+    html += ' <span class="text-faint">·</span> ' + esc(x.genInfo) + ' MW <span class="text-faint">Gen Info</span>';
+    if (x.gap) {
+        const title = 'Capacity factor divides by the registered ' + x.reg + ' MW. AEMO’s Generation Information register' +
+            (x.edition ? ' (' + x.edition + ')' : '') + ' gives ' + x.genInfo + ' MW, so on that basis every CF here would be ' +
+            x.ratio.toFixed(2) + '× as high.';
+        html += ' <span class="pill pill-warn ml-1.5" data-capacity-gap title="' + esc(title) + '">Registered ' +
+            x.ratio.toFixed(2) + '× Gen Info</span>';
+    }
+    return html;
 }
 
 // The price-capture chart's average line: a unit's own intervals, or for a station or portfolio
