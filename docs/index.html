@@ -2282,8 +2282,11 @@ function kpiContextHTML(data, peers) {
     if (pct.capacity_factor != null) out.kpiCF += line('data-peer', peerRankText(pct.capacity_factor, p.n, p));
     if (pct.mlf != null) out.kpiMLF += line('data-peer', peerRankText(pct.mlf, p.n_mlf || p.n, p));
     // Per-MW revenue and capacity factor divide by registered capacity: say when Gen Info's differs.
+    // A corrected unit's MW (capacity_override) is this dashboard's, not the registered figure.
     if (p.capacity_ratio != null) {
-        const caveat = 'Registered ' + p.capacity_ratio.toFixed(2) + '× Gen Info capacity: ranked on registered MW';
+        const caveat = data.capacity_override
+            ? 'Ranked on the corrected ' + data.capacity_mw + ' MW, ' + p.capacity_ratio.toFixed(2) + '× Gen Info capacity'
+            : 'Registered ' + p.capacity_ratio.toFixed(2) + '× Gen Info capacity: ranked on registered MW';
         if (pct.revenue_per_mw != null) out.kpiRev += line('data-peer-caveat', caveat);
         if (pct.capacity_factor != null) out.kpiCF += line('data-peer-caveat', caveat);
     }

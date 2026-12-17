@@ -439,6 +439,17 @@ def test_per_mw_and_cf_ranks_carry_the_capacity_caveat():
     assert "data-peer-caveat" not in _ctx(_page_doc())["kpiCF"]
 
 
+def test_a_corrected_units_caveat_does_not_call_the_correction_registered():
+    """HUMEV: the List and Gen Info both say 29 MW; 58 MW is the dashboard's correction."""
+    doc = _page_doc("BIG", fuel="Battery")
+    doc["capacity_mw"] = 58
+    doc["capacity_override"] = {"source": "CAPACITY_OVERRIDES", "registration_list_mw": 29.0}
+    c = _ctx(doc)
+    for kpi in ("kpiRev", "kpiCF"):
+        assert "Ranked on the corrected 58 MW, 2.82× Gen Info capacity" in c[kpi]
+        assert "Registered 2.82×" not in c[kpi]
+
+
 def test_change_on_the_same_months_last_year():
     c = _ctx(_page_doc())
     assert "+10.0% vs same months last year" in c["kpiGen"]
