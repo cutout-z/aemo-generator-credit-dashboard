@@ -37,18 +37,20 @@ pytestmark = pytest.mark.skipif(
 )
 
 # The user's git config (signing, hooks, identity) must not reach these repos.
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+GIT_ENV = {**{k: v for k, v in os.environ.items() if k != "RUN_UPDATE_REEXEC"}, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 
 # The stub pipeline: notes whether it started from a clean docs/data, changes a tracked
 # file and adds an untracked one in a new folder (PIPELINE_WRITES), writes this run's
-# manifest (PIPELINE_MANIFEST: ok, failed or none), sleeps PIPELINE_SLEEP seconds,
+# manifest (PIPELINE_MANIFEST: ok, failed or none; PIPELINE_TIME fixes its times), sleeps PIPELINE_SLEEP seconds,
 # exits PIPELINE_RC.
 PIPELINE = """
 import os, subprocess, sys, time
 from pathlib import Path
 from src.run_status import LaneRun, build_manifest, write_run_manifest
+if "RUN_UPDATE_REEXEC" in os.environ:  # the test gate would inherit it too
+    sys.exit("RUN_UPDATE_REEXEC reached the pipeline")
 docs = Path("docs/data")
 dirty = subprocess.run(["git", "status", "--porcelain", "--", "docs/data"],
                        capture_output=True, text=True, check=True).stdout
@@ -62,6 +64,8 @@ if os.environ.get("PIPELINE_MANIFEST", "ok") != "none":
     m = build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=3)
     if os.environ.get("PIPELINE_MANIFEST") == "failed":
         m["run"]["result"] = "failed"
+    if os.environ.get("PIPELINE_TIME"):
+        m["run"]["started_utc"] = m["run"]["finished_utc"] = os.environ["PIPELINE_TIME"]
     write_run_manifest(m, docs)
 time.sleep(float(os.environ.get("PIPELINE_SLEEP", "0")))
 sys.exit(int(os.environ["PIPELINE_RC"]))
@@ -135,9 +139,18 @@ def _env(tmp_path: Path, app: Path, *, pipeline_rc: int = 0, pytest_rc: int = 0,
     }
 
 
+def _default_signals():
+    """Start the script with default HUP, INT and TERM. The lane's job is started in the background
+    by a shell, so INT is ignored down to this suite, and bash cannot trap a signal that was
+    ignored when it started."""
+    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, signal.SIG_DFL)
+
+
 def _run(tmp_path: Path, origin: Path, app: Path, *, script: Path = SCRIPT, **kwargs):
     env = _env(tmp_path, app, **kwargs)
-    return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
+    return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120,
+                          preexec_fn=_default_signals)
 
 
 def _origin_head(origin: Path) -> str:
@@ -196,7 +209,7 @@ def test_a_rejected_push_is_recorded(tmp_path):
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
 
-    run = _run(tmp_path, origin, app)
+    run = _run(tmp_path, origin, app, PIPELINE_TIME="2099-01-01T00:00:00Z")
 
     assert run.returncode != 0
     record = _record(app)
@@ -208,9 +221,10 @@ def test_a_rejected_push_is_recorded(tmp_path):
 
     # The commit stays local. While origin has not moved, the next run's pull is a no-op
     # and its push carries that commit too. (Had origin moved, the pull could not
-    # fast-forward and the reset onto origin/main would drop it.)
+    # fast-forward and the reset onto origin/main would drop it.) Two real runs never write the
+    # same manifest; these two could, within one second, so each gets its own time.
     hook.unlink()
-    again = _run(tmp_path, origin, app)
+    again = _run(tmp_path, origin, app, PIPELINE_TIME="2099-01-02T00:00:00Z")
     assert again.returncode == 0, again.stdout + again.stderr
     assert _git("merge-base", "--is-ancestor", local, "main", cwd=origin) == ""
 
@@ -283,10 +297,15 @@ def test_a_manifest_from_an_earlier_run_is_never_published(tmp_path):
 def test_a_run_stopped_by_a_signal_is_recorded(tmp_path, sig, rc):
     origin, app = _setup(tmp_path)
     seeded = _origin_head(origin)
-    proc = subprocess.Popen(
-        ["bash", str(SCRIPT)], env=_env(tmp_path, app, pipeline_sleep="60"),
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
-    )
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)  # as the lane starts this suite
+    try:
+        proc = subprocess.Popen(
+            ["bash", str(SCRIPT)], env=_env(tmp_path, app, pipeline_sleep="60"),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            preexec_fn=_default_signals,
+        )
+    finally:
+        signal.signal(signal.SIGINT, before)
     manifest = app / "docs" / "data" / "run_status.json"
     seeded_manifest = manifest.read_text()
     deadline = time.monotonic() + 60

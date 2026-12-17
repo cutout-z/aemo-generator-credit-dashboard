@@ -25,7 +25,11 @@ SELF_SUM="$(cksum < "${SELF}")"
 # parallel.
 RUN_LOCK_FILE="${RUN_LOCK_FILE:-${APP_DIR}/.git/run-update.lock}"
 RUN_LOCK_WAIT_SECONDS="${RUN_LOCK_WAIT_SECONDS:-7200}"
-if [[ "${RUN_UPDATE_REEXEC:-0}" == "1" ]] && { true >&9; } 2>/dev/null; then
+# Read once, then dropped from the environment: the test gate below runs this
+# script's tests, which must not start as a re-executed run.
+reexecuted="${RUN_UPDATE_REEXEC:-0}"
+unset RUN_UPDATE_REEXEC
+if [[ "${reexecuted}" == "1" ]] && { true >&9; } 2>/dev/null; then
   # Re-executed after the sync (below): fd 9 is the lock this run already
   # holds, and reopening it would drop the lock. Check it is still held.
   if ! flock -n 9; then
@@ -133,7 +137,7 @@ fi
 # changed this script, run the new copy from the top instead (once: the new
 # copy does not re-execute itself again). The lock on fd 9 survives the exec.
 if [[ "$(cksum < "${SELF}")" != "${SELF_SUM}" ]]; then
-  if [[ "${RUN_UPDATE_REEXEC:-0}" == "1" ]]; then
+  if [[ "${reexecuted}" == "1" ]]; then
     echo "WARN: ${SELF} changed again after a re-exec; going on with this copy." >&2
   else
     echo "${SELF} changed in the sync; running the new copy."

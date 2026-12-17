@@ -69,8 +69,9 @@ not rewrite; the continuity guard and the AER cross-check read the working
 tree's copy; and the writers that skip a file whose facts are unchanged compare
 against it. Each run also does this restore before it syncs, for a clone a run
 left dirty without a record (one stopped by SIGKILL, or one that ran an older
-copy of the script). A run stopped by SIGHUP, SIGINT or SIGTERM exits 129, 130
-or 143 and is recorded like any other failure. The publish check refuses a
+copy of the script). A run stopped by SIGHUP or SIGTERM exits 129 or 143 and is
+recorded like any other failure; SIGINT (130) too when run from a shell, but a
+scheduled lane starts with SIGINT ignored. The publish check refuses a
 `run_status.json` that is missing, unreadable, marked failed, or finished
 before this run's pipeline started. The GenInfo lane republishes
 `gen_info.json` from its stored snapshot when the published edition differs,
