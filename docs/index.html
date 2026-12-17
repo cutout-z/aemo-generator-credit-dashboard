@@ -2066,7 +2066,7 @@ function constraintSummaryHTML(data, windowLabel) {
     }
     const top = tc[0];
     const desc = (top.description || '').replace(/^[A-Za-z]+=\s*/, '');
-    return '<b>Most binding constraint' + through + esc(desc) + ' (' + (top.total_hours || 0).toFixed(1) +
+    return '<b>Most binding system constraint' + through + esc(desc) + ' (' + (top.total_hours || 0).toFixed(1) +
         'h bound). No constraint in this list caps this unit by its DUID or station name, so this reads as network context.';
 }
 

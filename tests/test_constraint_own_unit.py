@@ -77,7 +77,7 @@ def test_a_group_cap_and_a_mention_in_a_list_are_not_own_unit():
     # Ararat is named in both descriptions, but neither caps Ararat alone.
     assert classes(ARWF1) == ["System", "System"]
     s = summary(ARWF1)
-    assert s.startswith("<b>Most binding constraint (through Oct 2026):</b>")
+    assert s.startswith("<b>Most binding system constraint (through Oct 2026):</b>")
     # The page no longer asserts what it cannot know.
     assert "rather than a unit-specific limit" not in s
     assert "No constraint in this list caps this unit by its DUID or station name" in s
