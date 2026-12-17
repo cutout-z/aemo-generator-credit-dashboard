@@ -386,14 +386,23 @@ def generate_generator_json(
 
 
 def _add_constraints_doc(doc: dict, constraint_data: pd.DataFrame | None) -> None:
-    """Attach top binding-constraint summary to a generator/station document."""
+    """Attach top binding-constraint summary to a generator/station document.
+
+    The table and the heatmap both sum a constraint's hours by ID. Each month's
+    rows carry the description AEMO published for that month, so an ID AEMO
+    re-described used to split into two table rows that each understated the
+    heatmap's total (ARWF1 V_NWVIC_GFT1_750: 300.7 h in the table, 366.5 h in
+    the heatmap) and took two of the 15 slots. One row per ID, with the
+    description of the latest month that has one.
+    """
     if constraint_data is not None and not constraint_data.empty:
-        top = (
-            constraint_data.groupby(["constraint_id", "description"])["hours_bound"]
-            .sum()
-            .nlargest(15)
-            .reset_index()
-        )
+        described = constraint_data[
+            constraint_data["description"].fillna("").astype(str).str.len() > 0
+        ].sort_values("month", kind="stable")
+        latest_desc = described.groupby("constraint_id")["description"].last()
+        hours = constraint_data.groupby("constraint_id")["hours_bound"].sum().nlargest(15)
+        top = hours.reset_index()
+        top["description"] = top["constraint_id"].map(latest_desc).fillna("")
         if not top.empty:
             months = sorted(constraint_data["month"].unique())
             heatmap = {}
