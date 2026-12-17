@@ -6,13 +6,15 @@ context rather than a unit-specific limit". It matched constraint IDs to units b
 substring, so a limit on several units (V_DUNDWF1_2_3_168, NSA_Q_GSTONE34_200) was
 read as one unit's, and on station pages one unit's cap was set against the whole
 station. The line is gone; the table (the top 15 constraints by hours, with their
-descriptions) stays, and the box above it shows only the data-lag pill.
+descriptions) stays. The box above it shows the data-lag pill and, on a unit page,
+the dated cap line of test_unit_cap_line.py; neither appears on these four pages.
 
 The rows are real: the constraint rows published for DUNDWF2, Dundonnell Wind Farm,
 GSTONE4 and Gladstone Power Station (fixtures/constraint_rows_dundonnell_gladstone.json).
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -32,6 +34,11 @@ HELPERS = [
     "constraintCountIds",
     "fmtMonth",
     "fmtMonthLong",
+    "unitCapLimit",
+    "unitCapBasis",
+    "unitCapRows",
+    "unitCapMonths",
+    "unitCapHTML",
 ]
 
 CLAIMS = ("nameplate", "network context", "Own-unit constraints", "Most binding system constraint",
@@ -44,11 +51,19 @@ def _constraint_block(page: str) -> str:
     return page[start:end] + "}"  # close the panel's open if-block
 
 
+def _esc(page: str) -> str:
+    # The page's esc(); page_js's brace matcher cannot extract it (its regex holds quotes).
+    m = re.search(r"function esc\(v\) \{\n.*\n\}", page)
+    return m.group(0) if m else ""
+
+
 def _render(doc: dict, asof=None) -> dict:
     page = PAGE.read_text()
     funcs = [f for f in HELPERS if f"function {f}(" in page]
     prelude = (
         "const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];\n"
+        + _esc(page) + "\n"
+        "const generators = [];\n"
         "const els = {};\n"
         "const document = {getElementById: (id) => (els[id] = els[id] || {id, style: {}, innerHTML: ''})};\n"
         f"const constraintsAsof = {json.dumps(asof)};\n"
