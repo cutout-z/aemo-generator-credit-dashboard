@@ -39,11 +39,7 @@ def test_no_manifest_as_of_means_no_pill():
 
 def test_summary_line_and_pill_are_wired():
     page = PAGE.read_text()
-    # The summary line moved into constraintSummaryHTML (credit-20261217-48); it still
-    # carries the window label.
-    assert "constraintSummaryHTML(data, constraintWindowLabel(data))" in page
-    assert "const through = ' (through ' + (windowLabel || 'reported window')" in page
-    assert "'<b>Most binding system constraint' + through" in page
+    assert "'<b>Most binding system constraint (through ' + (constraintWindowLabel(data)" in page
     assert "const lagMonth = constraintLagMonth(constraintsAsof, data);" in page
     assert "fetch('data/run_status.json')" in page
     assert "'Constraint data through ' + fmtMonthLong(lagMonth)" in page

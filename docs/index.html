@@ -204,7 +204,11 @@
     <div class="search-container relative flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3 md:px-6 min-[1280px]:gap-x-3 min-[1440px]:gap-x-5 min-[1280px]:h-14 min-[1280px]:flex-nowrap min-[1280px]:py-0">
         <div class="flex shrink-0 items-center gap-2.5">
             <span class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-[11px] font-bold text-bg" aria-hidden="true">GC</span>
-            <h1 class="text-[13px] font-semibold leading-tight text-ink">AEMO Generator Credit<span class="block text-[12px] font-normal text-faint">Dashboard</span></h1>
+            <div class="min-w-0">
+                <h1 class="text-[13px] font-semibold leading-tight text-ink">AEMO Generator Credit<span class="sr-only"> Dashboard</span></h1>
+                <!-- Data month and run date from data/run_status.json (renderDataStatus). -->
+                <div class="num whitespace-nowrap text-[12px] leading-tight text-faint" id="dataStatus">Dashboard</div>
+            </div>
         </div>
         <button type="button" id="themeToggle" class="btn btn-ghost btn-icon ml-auto shrink-0 min-[1280px]:order-last min-[1600px]:ml-0"
                 aria-label="Switch to light theme" title="Switch to light theme">
@@ -246,6 +250,8 @@
             <span>Loading generator data…</span>
         </div>
     </div>
+    <!-- Why the data is stale, in words (renderDataStatus). -->
+    <p id="dataStaleNote" class="border-t border-line px-4 py-1.5 text-[12px] leading-4 text-warn md:px-6" hidden></p>
 </header>
 
 <main class="content mx-auto max-w-[1400px] px-4 pb-16 pt-6 md:px-8">
@@ -417,8 +423,8 @@
                     <h3>Capacity Factor</h3><button type="button" class="info-btn" aria-label="Methodology"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg></button>
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
-                        <div class="tooltip-formula">CF = MWh_actual / (MW_nameplate × hours_in_month)</div>
-                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same kind of plant in its region (NEM-wide when the region has fewer than 5 others), by AEMO’s Generation Information technology (coal, open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped or run-of-river hydro, solar, wind, battery), with all 12 months published. A unit of unknown or mixed type, or one still commissioning (output for under 12 months before the window, or listed by Gen Info as not yet in service), has no line and is nobody’s peer. A station or portfolio has no peer line. MW_nameplate is the registered capacity in AEMO’s Registration List (for a station or portfolio, the sum over its units). On a unit’s page, when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
+                        <div class="tooltip-formula">CF = MWh_actual / (MW_registered × hours_in_month)</div>
+                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same kind of plant in its region (NEM-wide when the region has fewer than 5 others), by AEMO’s Generation Information technology (coal, open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped or run-of-river hydro, solar, wind, battery), with all 12 months published. A unit of unknown or mixed type, or one still commissioning (output for under 12 months before the window, or listed by Gen Info as not yet in service), has no line and is nobody’s peer. A station or portfolio has no peer line. MW_registered is the registered capacity (Reg Cap) in AEMO’s Registration List, except for a few units where this dashboard corrects a stale or unit-level List figure; the capacity line says corrected and gives the List’s figure beside it. A station divides each month’s output by the registered MW of the members that reported that month; a portfolio does the same and leaves out batteries, whose files report discharge only. On a unit’s page, when AEMO’s Generation Information register differs from the List by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
                         <div class="tooltip-caveat">Low CF may reflect weather, curtailment, outages, or commissioning ramp-up.</div>
                     </div>
                 </div>
@@ -429,7 +435,7 @@
                     <h3>Generation by Asset</h3><button type="button" class="info-btn" aria-label="Methodology"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg></button>
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
-                        Each unit's monthly generation from its own published file, stacked. The stack's height is the portfolio's generation in the Generation panel. Each unit keeps its colour whatever the period. Up to eight units are named; past that, the seven largest by nameplate are named and the rest are grouped as Others.
+                        Each unit's monthly generation from its own published file, stacked. The stack's height is the portfolio's generation in the Generation panel. Each unit keeps its colour whatever the period. Up to eight units are named; past that, the seven largest by registered capacity are named and the rest are grouped as Others.
                         <div class="tooltip-caveat">A battery's figure is discharge only; charging is not netted.</div>
                     </div>
                 </div>
@@ -440,8 +446,8 @@
                     <h3>Capacity Factor by Asset</h3><button type="button" class="info-btn" aria-label="Methodology"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg></button>
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
-                        <div class="tooltip-formula">Portfolio CF = Σ MWh / (Σ nameplate MW × hours)</div>
-                        Each row is one unit's published monthly capacity factor; the last row is the portfolio's, over the nameplate of the units reporting that month. Batteries are listed but left out of the portfolio figure: their files report discharge only.
+                        <div class="tooltip-formula">Portfolio CF = Σ MWh / (Σ registered MW × hours)</div>
+                        Each row is one unit's published monthly capacity factor; the last row is the portfolio's, over the registered capacity of the units reporting that month. Batteries are listed but left out of the portfolio figure: their files report discharge only.
                         <div class="tooltip-caveat">An empty cell means the unit published no figure that month (not yet registered, or no data); it is not a zero.</div>
                     </div>
                 </div>
@@ -477,7 +483,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">Captured = Σ(MWh × RRP) / Σ(MWh)</div>
-                        Volume-weighted average price received vs. the simple average regional price over the intervals this unit reported SCADA. For a unit that reports every interval that is the regional time-weighted average; a unit with gaps (new, retiring or offline telemetry) is compared with its own intervals only. A station or portfolio weights each member's average by its generation, the weights its captured price uses, so a member that did not generate does not move it and a member in another region counts by its output; a month with no generation has no average. Ratio &lt; 1.0 means the generator captures below-average prices (common for solar due to price cannibalisation).
+                        Volume-weighted average price received vs. the regional average price. <span data-avg-rrp-basis></span> Ratio &lt; 1.0 means the generator captures below-average prices (common for solar due to price cannibalisation).
                     </div>
                 </div>
                 <div id="chartPriceCapture"><div class="placeholder">No data yet</div></div>
@@ -621,11 +627,85 @@ fetch('data/market_daily.json').then(r => r.ok ? r.json() : null).then(d => {
 }).catch(() => {});
 // Newest month of the constraint dataset, from the run manifest (S1-1 lag pill).
 let constraintsAsof = '';
-fetch('data/run_status.json').then(r => r.ok ? r.json() : null).then(m => {
+fetch('data/run_status.json').then(r => r.ok ? r.json() : null).catch(() => null).then(m => {
+    renderDataStatus(dataStatus(m, Date.now()));
     const c = m && m.sources && m.sources.constraints;
     constraintsAsof = (c && c.asof_month) || '';
     if (currentData && constraintsAsof) renderCharts(currentData);
 }).catch(() => {});
+
+// ─── Data status (app bar) ─────────────────────────────────────────────
+// The lane publishes only runs that pass its test gate, so a failed run never reaches
+// run_status.json: the page judges staleness itself from the last published run.
+// Stale when that run is older than STALE_RUN_HOURS (the daily lane, one missed run), or
+// when the month after the data's last month ended more than MONTH_DUE_DAYS ago (by then
+// AEMO's monthly archive holds it; src/main.py FINISHED_MONTH_GRACE_DAYS).
+const STALE_RUN_HOURS = 36;
+const MONTH_DUE_DAYS = 35;
+const DAY_MS = 864e5;
+function dataStatus(m, now) {
+    const run = m && m.run;
+    const finished = run ? Date.parse(run.finished_utc) : NaN;
+    if (!Number.isFinite(finished)) return null;
+    let through = (m.outputs && m.outputs.data_through_month) || '';
+    const age = m.guards && m.guards.monthly_age_days;
+    if (!through && Number.isFinite(age)) {
+        // Manifests before outputs.data_through_month: the freshness guard counts whole days
+        // from the newest month's last day, so half a day back from that lands inside the month.
+        through = new Date(finished - (age + 0.5) * DAY_MS).toISOString().slice(0, 7);
+    }
+    // The run's date in NEM time (AEST, UTC+10 all year), as the lane's commits are labelled.
+    const nem = new Date(finished + 10 * 36e5);
+    const updated = nem.getUTCDate() + ' ' + MONTH_ABBR[nem.getUTCMonth()] + ' ' + nem.getUTCFullYear();
+    const reasons = [];
+    const runDays = Math.floor((now - finished) / DAY_MS);
+    if (now - finished > STALE_RUN_HOURS * 36e5) {
+        reasons.push('the last update ran ' + runDays + ' day' + (runDays === 1 ? '' : 's') + ' ago (the update runs daily)');
+    }
+    if (through) {
+        const [y, mo] = through.split('-').map(Number);
+        const nextEnd = Date.UTC(y, mo + 1, 0);   // last day of the month after `through`
+        if (Math.floor((now - nextEnd) / DAY_MS) > MONTH_DUE_DAYS) {   // as src/main.py _month_overdue
+            const next = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7);
+            reasons.push(fmtMonthLong(next) + ' is expected from AEMO by now but not here yet');
+        }
+    }
+    return { through, updated, stale: reasons.length > 0, reasons };
+}
+
+// What the app bar shows for a dataStatus() result: two short lines under the title (one long
+// line pushes the app bar's last controls off screen at 1280-1600px), and, when stale, the
+// reasons in words under the app bar, readable without hovering.
+function dataStatusView(s) {
+    if (!s) {
+        return { html: 'Update status unavailable', stale: false, note: '',
+                 title: 'The run record (data/run_status.json) did not load, so the data month and update date are unknown.' };
+    }
+    const month = s.through ? 'data to ' + fmtMonthLong(s.through) : '';
+    const first = s.stale
+        ? '<span class="badge-dot"></span>Stale' + (month ? ': ' + month : '')
+        : month.charAt(0).toUpperCase() + month.slice(1);
+    const note = s.stale ? 'Stale data: ' + s.reasons.join('; ') + '.' : '';
+    return {
+        html: (first ? '<span class="flex items-center gap-1.5">' + first + '</span>' : '')
+            + '<span class="block">Updated ' + s.updated + '</span>',
+        stale: s.stale,
+        note,
+        title: note || 'Monthly figures run to the newest month AEMO has published; the update runs daily.',
+    };
+}
+
+function renderDataStatus(s) {
+    const el = document.getElementById('dataStatus');
+    const v = dataStatusView(s);
+    el.classList.toggle('text-warn', v.stale);
+    el.classList.toggle('text-faint', !v.stale);
+    el.innerHTML = v.html;
+    el.title = v.title;
+    const note = document.getElementById('dataStaleNote');
+    note.textContent = v.note;
+    note.hidden = !v.note;
+}
 
 // ─── Chart conventions (BRIEF step 4) ──────────────────────────────────
 // Every chart goes through ChartTokens.layout() (docs/assets/js/chart-tokens.js): token colours
@@ -1395,6 +1475,17 @@ async function selectGenerator(duid) {
 // renders it unchanged. Nothing about a portfolio is published: membership lives in this browser
 // (localStorage, with its name) and in links the viewer chooses to copy, which carry DUIDs only.
 const PORTFOLIO_STORE = 'gcd:portfolios';
+// DUIDs that share one station's capacity. Hume runs its two 29 MW units under either regional
+// DUID, so both carry the 58 MW station total (src/config.py CAPACITY_OVERRIDES). A portfolio
+// that holds both counts that capacity twice, and the coverage line says so.
+const SHARED_CAPACITY = [{ station: 'Hume', mw: 58, duids: ['HUMENSW', 'HUMEV'] }];
+function sharedCapacityNotes(entries) {
+    const mw = new Map(entries.map(e => [e.duid, Number(e.capacity_mw) || 0]));
+    return SHARED_CAPACITY.filter(g => g.duids.every(d => mw.has(d))).map(g =>
+        g.duids.join(' and ') + ' are one ' + g.mw + ' MW station (' + g.station + '), counted here as '
+        + Math.round(g.duids.reduce((s, d) => s + mw.get(d), 0) * 10) / 10
+        + ' MW: the portfolio\'s capacity reads high and its capacity factor low');
+}
 const PORTFOLIO_MAX = 100;
 let portfolioDraft = [];        // DUIDs in the builder
 let portfolioState = null;      // the portfolio on screen: { requested, name, members, missing }
@@ -1489,8 +1580,10 @@ function renderPortfolioBuilder() {
         `<button type="button" class="btn btn-ghost btn-icon size-5 rounded" data-remove="${esc(g.duid)}" aria-label="Remove ${esc(g.duid)}">${ICON_REMOVE}</button>` +
         '</li>').join('');
     const mw = entries.reduce((a, g) => a + (Number(g.capacity_mw) || 0), 0);
+    const corrected = entries.filter(g => g.capacity_override).length;
     document.getElementById('portfolioCount').textContent = portfolioDraft.length
-        ? `${plural(portfolioDraft.length, 'unit')} · ${mw.toFixed(1)} MW nameplate`
+        ? `${plural(portfolioDraft.length, 'unit')} · ${mw.toFixed(1)} MW registered` +
+            (corrected ? ` (${corrected} corrected)` : '')
         : 'No units yet: search above and pick some';
     const empty = !portfolioDraft.length;
     for (const id of ['portfolioView', 'portfolioCopy', 'portfolioClear']) document.getElementById(id).disabled = empty;
@@ -1694,6 +1787,7 @@ function renderPortfolio() {
     if (st.missing.length) parts.push('not loaded: ' + st.missing.map(m => `${m.duid} (${m.reason})`).join(', '));
     const batteries = doc.assets.filter(a => !a.in_cf).length;
     if (batteries) parts.push(`capacity factor leaves out ${plural(batteries, 'battery', 'batteries')} (discharge only)`);
+    parts.push(...sharedCapacityNotes(st.members.map(x => x.entry)));
     document.getElementById('portfolioCoverage').textContent = parts.join(' · ');
     // The switch shows only when it changes something: a unit whose full commercial use month
     // comes after its first published month.
@@ -1741,7 +1835,7 @@ function renderPortfolioPanels(data, monthly) {
     const monthSet = new Set(months);
     const total = portfolioState ? portfolioState.requested.length : data.assets.length;
 
-    // Colour follows the unit: slots go by nameplate (then DUID) and do not move with the period.
+    // Colour follows the unit: slots go by registered capacity (then DUID) and do not move with the period.
     const ranked = [...data.assets].sort((a, b) => (b.capacity_mw || 0) - (a.capacity_mw || 0) || a.duid.localeCompare(b.duid))
         .map(a => ({ ...a, gen: a.generation_mwh.slice(start), cf: a.capacity_factor.slice(start) }));
     const named = ranked.length <= 8 ? ranked : ranked.slice(0, 7);
@@ -1940,33 +2034,64 @@ function constraintLagMonth(asof, data) {
 // Registration List also carries a lower Max Cap, so it is not a double count
 // (LIMBESS1 registered 141 MW, Gen Info 50 MW). Show both and flag a gap of 20%
 // or more, with what CF would read on the other basis (credit-20261217-4).
+// A few units carry this project's correction instead (src/config.py
+// CAPACITY_OVERRIDES: HUMENSW and HUMEV 29 -> 58 MW, LOYYB1/2 500 -> 580 MW): the file marks
+// them (capacity_override), the line says corrected, and Gen Info is compared with
+// the List's own figure, since the correction itself is the gap.
 function capacityCrossCheck(gen) {
     const GAP = 1.2;
-    const reg = Number(gen && gen.capacity_mw);
+    const ov = gen && gen.capacity_override;
+    const reg = Number(ov ? ov.registration_list_mw : (gen && gen.capacity_mw));
     const units = (gen && gen.gen_info && Array.isArray(gen.gen_info.units)) ? gen.gen_info.units : [];
     const caps = units.map(u => u && u.capacity_mw).filter(v => typeof v === 'number' && isFinite(v));
     const genInfo = caps.reduce((a, v) => a + v, 0);
-    if (!(reg > 0) || !(genInfo > 0)) return null;
+    if (!(genInfo > 0)) return null;
+    if (!(reg > 0)) {
+        // A corrected unit whose List figure the file lacks (a cache from before the marker):
+        // show Gen Info, compare nothing.
+        return ov ? { reg: null, genInfo: Math.round(genInfo * 10) / 10, ratio: null, gap: false,
+                      edition: gen.gen_info.edition || null, corrected: true } : null;
+    }
     const ratio = reg / genInfo;
     return {
         reg, genInfo: Math.round(genInfo * 10) / 10, ratio,
         gap: ratio >= GAP || ratio <= 1 / GAP,
         edition: gen.gen_info.edition || null,
+        corrected: !!ov,
     };
 }
 
 function capacityHTML(gen) {
     if (!gen || !gen.capacity_mw) return 'N/A';
-    let html = esc(gen.capacity_mw) + ' MW <span class="text-faint">registered</span>';
+    const ov = gen.capacity_override;
+    let html;
+    if (ov) {
+        const title = Array.isArray(ov.duids)
+            ? 'The total includes corrected capacity for ' + ov.duids.join(', ') + ': this dashboard replaces a stale or unit-level Registration List figure.'
+            : 'This dashboard replaces the Registration List figure' +
+              (ov.registration_list_mw != null ? ' (' + ov.registration_list_mw + ' MW)' : '') +
+              ', which is stale or unit-level; capacity factor divides by the corrected ' + gen.capacity_mw + ' MW.';
+        html = esc(gen.capacity_mw) + ' MW <span class="text-faint" data-capacity-corrected title="' + esc(title) + '">' +
+            (Array.isArray(ov.duids) ? 'registered, with ' + esc(ov.duids.join(', ')) + ' corrected' : 'corrected') + '</span>';
+        if (ov.registration_list_mw != null) {
+            html += ' <span class="text-faint">·</span> ' + esc(ov.registration_list_mw) + ' MW <span class="text-faint">Registration List</span>';
+        }
+    } else {
+        html = esc(gen.capacity_mw) + ' MW <span class="text-faint">registered</span>';
+    }
     const x = capacityCrossCheck(gen);
     if (!x) return html;
     html += ' <span class="text-faint">·</span> ' + esc(x.genInfo) + ' MW <span class="text-faint">Gen Info</span>';
     if (x.gap) {
-        const title = 'Capacity factor divides by the registered ' + x.reg + ' MW. AEMO’s Generation Information register' +
-            (x.edition ? ' (' + x.edition + ')' : '') + ' gives ' + x.genInfo + ' MW, so on that basis every CF here would be ' +
-            x.ratio.toFixed(2) + '× as high.';
-        html += ' <span class="pill pill-warn ml-1.5" data-capacity-gap title="' + esc(title) + '">Registered ' +
-            x.ratio.toFixed(2) + '× Gen Info</span>';
+        const edition = x.edition ? ' (' + x.edition + ')' : '';
+        const title = x.corrected
+            ? 'The Registration List gives ' + x.reg + ' MW and AEMO’s Generation Information register' + edition +
+              ' gives ' + x.genInfo + ' MW. Capacity factor here divides by the corrected ' + gen.capacity_mw + ' MW.'
+            : 'Capacity factor divides by the registered ' + x.reg + ' MW. AEMO’s Generation Information register' +
+              edition + ' gives ' + x.genInfo + ' MW, so on that basis every CF here would be ' +
+              x.ratio.toFixed(2) + '× as high.';
+        html += ' <span class="pill pill-warn ml-1.5" data-capacity-gap title="' + esc(title) + '">' +
+            (x.corrected ? 'Registration List ' : 'Registered ') + x.ratio.toFixed(2) + '× Gen Info</span>';
     }
     return html;
 }
@@ -2145,14 +2270,50 @@ function kpiContextHTML(data, peers) {
 // What the regional average is an average of, for the price-capture chart and the export: a unit's
 // own intervals; for a station or portfolio the members' averages, weighted by generation (the
 // weights of its captured price) once the data says so, else their plain mean, as data published
-// before that change was built (credit-20261217-35).
+// before that change was built (credit-20261217-35). A unit whose months merge a predecessor
+// DUID's (src/lineage.py: HPR1, WKIEWA1) averages the DUIDs' averages in those months, weighted
+// by generation when the file is marked (lineage_avg_rrp_weighting), else their plain mean.
 function avgRrpBasis(data) {
-    if (data && data.monthly && data.monthly.avg_rrp_weighting === 'generation') return 'generation-weighted';
-    return data && data.type ? 'mean of member units' : 'unit intervals';
+    const m = (data && data.monthly) || {};
+    if (m.avg_rrp_weighting === 'generation') return 'generation-weighted';
+    if (data && data.type) return 'mean of member units';
+    if (m.lineage_avg_rrp_weighting === 'generation') return 'unit intervals; merged months generation-weighted';
+    const merged = Array.isArray(m.source_duids) && m.source_duids.some(s => String(s).includes('+'));
+    return merged ? 'unit intervals; merged months a plain mean' : 'unit intervals';
+}
+// The Price Capture tooltip's statement of this page's basis, so it agrees with the legend and the
+// export; the tooltip's fixed copy makes no claim of its own about what the average is over.
+function avgRrpBasisNote(data) {
+    const basis = avgRrpBasis(data);
+    if (basis === 'generation-weighted') {
+        return 'On this page the regional average is generation-weighted: each member’s average (over the ' +
+            'intervals it reported) counts by its generation, the weights its captured price uses, so a member ' +
+            'that did not generate does not move it and a member in another region counts by its output; a ' +
+            'month with no generation has no average.';
+    }
+    if (basis === 'mean of member units') {
+        return 'On this page the regional average is the plain mean of the member units’ averages (each over ' +
+            'the intervals it reported), as this file was built: a member that did not generate moves it as ' +
+            'much as the largest member, while the captured price weights members by generation.';
+    }
+    let note = 'On this page the regional average is the simple average of the regional price over the ' +
+        'intervals this unit reported SCADA. For a unit that reports every interval that is the regional ' +
+        'time-weighted average; a unit with gaps (new, retiring or offline telemetry) is compared with its ' +
+        'own intervals only.';
+    if (basis !== 'unit intervals') {
+        const src = data.monthly.source_duids;
+        const n = Array.isArray(src) ? src.filter(s => String(s).includes('+')).length : 0;
+        note += ' In the ' + n + ' month' + (n === 1 ? '' : 's') + ' where this unit’s series merges a ' +
+            'predecessor DUID’s, it averages the DUIDs’ averages, ' +
+            (basis.endsWith('generation-weighted')
+                ? 'each counted by its generation, the weights the captured price uses.'
+                : 'as a plain mean, as this file was built, while the captured price weights them by generation.');
+    }
+    return note;
 }
 function avgRrpLabel(data) {
     const basis = avgRrpBasis(data);
-    return basis === 'unit intervals' ? 'Regional average (unit intervals)' : 'Regional average, ' + basis;
+    return basis.startsWith('unit intervals') ? 'Regional average (' + basis + ')' : 'Regional average, ' + basis;
 }
 
 // S3-03: own-unit constraint matching requires explicit member DUIDs. AEMO
@@ -2167,174 +2328,15 @@ function constraintMemberDuids(data) {
     return data && data.duid ? [String(data.duid).toUpperCase()] : [];
 }
 
+// The table has one row per constraint and limit (_add_constraints_doc), so one
+// constraint whose limit changed spans several rows: count constraints by ID.
+function constraintCountIds(rows) {
+    return new Set((rows || []).map(c => c.id)).size;
+}
+
 function constraintReferencesOwnUnit(data, id) {
     const idUpper = String(id).toUpperCase();
     return constraintMemberDuids(data).some(m => idUpper.includes(m));
-}
-
-// A station's distinctive names: the first word of each name that is not generic ("Yatpool" for
-// Yatpool Solar Farm, "Lemonthyme" and "Wilmot" for Lemonthyme / Wilmot Power Station, "Emerald"
-// for Mount Emerald). A portfolio's name is the viewer's own label, never a station's, so it has none.
-function constraintNameStem(name) {
-    const skip = /^(mount|mt|lake|port|north|south|east|west|upper|lower|new|old|the|cape|point|saint|st|water)$/i;
-    const words = String(name || '').match(/[A-Za-z][A-Za-z-]*/g) || [];
-    return words.find(x => x.length >= 3 && !skip.test(x)) || '';
-}
-function constraintStationStems(data) {
-    if (!data || data.type === 'portfolio') return [];
-    return String(data.station_name || '').split('/').map(constraintNameStem).filter(Boolean);
-}
-function constraintFleet() {
-    return (typeof generators !== 'undefined' && Array.isArray(generators)) ? generators.filter(g => g && !g.type) : [];
-}
-function constraintNorm(s) {
-    return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
-}
-// Stems are letters and hyphens only, so they need no escaping.
-function constraintWord(w) {
-    return new RegExp('\\b' + w + '\\b', 'i');
-}
-
-// The subject a clause limits: "Limit <X> to ...", "upper limit on|for <X>", "<X> upper limit of|to",
-// "hold point / commissioning constraint for <X> of". Null when the clause limits no named plant
-// (a line, a flow, a transfer or a group of interconnectors).
-function constraintLimitSubject(clause) {
-    const stop = '(?=\\s+(?:to(?=\\d)|(?:to|output|generation|gen|based|dependent|depends|of|at|if|when|by|upper|due|for)\\b)|\\s*[<>=(]|\\s+\\d(?![\\d.]*\\s*\\+)|$)';
-    const pats = [
-        new RegExp('upper limit (?:on|for)\\s+(.+?)' + stop, 'i'),
-        /^(?:discretionary\s+)?(?:limit\s+)?(.+?)\s+upper limit\b/i,
-        /constraint for\s+(.+?)\s+of\s+/i,
-        new RegExp('\\blimit\\s+(?:\\d+(?:\\.\\d+)?\\s*%\\s+)?to\\s+(.+?)' + stop, 'i'),
-        /^(.+?)\s+inverter limit\b/i,
-        new RegExp('\\blimit(?:ed)?\\s+(?:the\\s+)?(?:total\\s+)?(?:output\\s+of\\s+)?(?!(?:of|on|for|to)\\b)(.+?)' + stop, 'i'),
-    ];
-    for (const p of pats) {
-        const m = clause.match(p);
-        if (m && m[1] && !/\b(line|lines|flow|transfer|interconnector|kv|transformer|import|export|demand|requirement|stability)\b/i.test(m[1])) {
-            return m[1].trim();
-        }
-    }
-    return null;
-}
-
-function constraintSubjectFuels(subject) {
-    const out = [];
-    if (/\b(solar|SF|PV)(?=\d|\b)/i.test(subject)) out.push('Solar');
-    if (/\b(wind|windfarm|WF)(?=\d|\b)/i.test(subject)) out.push('Wind');
-    if (/\b(BESS|battery|BDU)(?=\d|\b)/i.test(subject)) out.push('Battery');
-    if (/\bhydro\b/i.test(subject)) out.push('Hydro');
-    if (/\b(GT|CCGT|OCGT|gas)(?=\d|\b)/i.test(subject)) out.push('Fossil');
-    return out;
-}
-
-// A limit on this unit's own output read from a constraint (credit-20261217-48). Own when the
-// limited subject names this station; a group limit that also names another station ("Ararat,
-// Crowlands, Bulgana ... wind farms to 750 MW") is not. Shared when other units in the fleet
-// carry this station's name, or the subject names another site too, so the cap is not
-// compared with this unit's nameplate alone (C_V_GPWFWST_012 caps GPWFWST1 and GPWFWST2).
-// Returns { mw, pct, shared } (mw or pct null when the text gives none) or null.
-function constraintUnitCap(data, c) {
-    const stems = constraintStationStems(data);
-    if (!stems.length || !c) return null;
-    const desc = String(c.description || '').replace(/^\s*Out\s*=\s*[^,]*,\s*/i, '');
-    const fleet = constraintFleet();
-    // Another station named in the limited subject makes it a group limit. A word of this
-    // station's own name ("Adelaide" in Mannum - Adelaide Pipeline) is not another station.
-    const ownWords = new Set((String(data.station_name || '').match(/[A-Za-z][A-Za-z-]*/g) || []).map(w => w.toLowerCase()));
-    const otherStems = [...new Set(fleet.map(g => constraintNameStem(g.station_name)))]
-        .filter(s => s && !ownWords.has(s.toLowerCase()));
-    for (const clause of desc.split(/;|\.\s+/)) {
-        const subject = constraintLimitSubject(clause);
-        if (!subject || !stems.some(s => constraintWord(s).test(subject))) continue;
-        const rest = clause.slice(clause.indexOf(subject) + subject.length);
-        // "limit Wagga to Lower Tumut ... line": the station is one end of a line, not the subject.
-        if (/^\s+(?:to|-)\s+[A-Z]/.test(rest)) continue;
-        if (otherStems.some(s => constraintWord(s).test(subject))) return null;
-        // The level the limit sets, read next to the subject; a reactive-power (MVAr) limit sets none.
-        const mvar = /MVAr/i.test(clause);
-        const mwM = rest.match(/^[^;%]{0,40}?\b(?:to|of|at)\s*\+?(\d+(?:\.\d+)?)\s*MW\b/i) ||
-            rest.match(/^\s*(?:<=|=<)\s*(\d+(?:\.\d+)?)\s*MW\b/i) ||
-            clause.match(/\b(\d+(?:\.\d+)?)\s*MW\s+upper limit/i);
-        const pctM = clause.match(/\blimit\s+(\d+(?:\.\d+)?)\s*%\s+to\b/i) || rest.match(/^[^;]{0,40}?(\d+(?:\.\d+)?)\s*%/);
-        const zero = /^[^;%]{0,40}?\b(?:to|of)\s+zero\b/i.test(rest);
-        const mw = mvar ? null : mwM ? parseFloat(mwM[1]) : zero ? 0 : null;
-        // The plant types the subject names ("Bulgana Wind Farm and Bulgana BESS"); none named, any fits.
-        const types = constraintSubjectFuels(subject);
-        const fits = fuel => !types.length || types.includes(fuel);
-        const members = constraintMemberDuids(data);
-        if (!data.duids && data.fuel_category && !fits(data.fuel_category)) continue;
-        // Shared when another unit in the fleet answers to the same subject: its station has this
-        // stem and its fuel fits (Murra Warra Wind Farm 1+2, Golden Plains Wind Farm West).
-        const perUnitId = /^(C|NC)_/.test(c.id) && constraintReferencesOwnUnit(data, c.id);
-        const others = fleet.filter(g => !members.includes(String(g.duid).toUpperCase()) &&
-            String(g.station_name || '').split('/').map(constraintNameStem)
-                .some(t => stems.some(s => s.toLowerCase() === t.toLowerCase())) && fits(g.fuel_category));
-        return { mw, pct: pctM ? parseFloat(pctM[1]) : null, shared: !perUnitId && others.length > 0 };
-    }
-    return null;
-}
-
-// Own unit: the ID names a member DUID, or a limit's subject names this unit's station.
-function constraintIsOwn(data, c) {
-    return constraintReferencesOwnUnit(data, c.id) || constraintUnitCap(data, c) != null;
-}
-
-function constraintClass(data, c) {
-    return constraintIsOwn(data, c) ? 'Own unit'
-        : c.id.startsWith('C_') ? 'Commissioning'
-        : c.id.startsWith('NC') ? 'Non-conformance'
-        : 'System';
-}
-
-// The cap levels below nameplate that this unit's own limits set, with the hours each bound:
-// [{ mw, pm, hours }], highest first. A zero cap is a level like any other.
-function constraintCapLevels(data, own) {
-    const levels = new Map();
-    own.forEach(c => {
-        const unitCap = constraintUnitCap(data, c);
-        let mw = unitCap && !unitCap.shared ? unitCap.mw : null;
-        const pm = c.id.startsWith('C_');
-        if (mw == null && (!unitCap || !unitCap.shared) && pm && constraintReferencesOwnUnit(data, c.id)) {
-            const m = c.id.match(/_(\d+|ZERO)(?:_[GL])?$/i);
-            if (m) mw = /zero/i.test(m[1]) ? 0 : parseInt(m[1], 10);
-        }
-        if (mw == null || !(data.capacity_mw && mw < data.capacity_mw)) return;
-        const key = mw + (pm ? 'pm' : '');
-        const cur = levels.get(key) || { mw, pm, hours: 0 };
-        cur.hours += c.total_hours || 0;
-        levels.set(key, cur);
-    });
-    return [...levels.values()].sort((x, y) => y.mw - x.mw);
-}
-
-// The sentence above the constraint table. Only a constraint that names this unit (its DUID, or a
-// limit whose subject is its station) is called its own. Anything else is described as what it is:
-// the reading cannot rule out that a constraint limits the unit in words it does not parse.
-function constraintSummaryHTML(data, windowLabel) {
-    const tc = (data && data.constraints && data.constraints.top_constraints) || [];
-    if (!tc.length) return '';
-    const through = ' (through ' + (windowLabel || 'reported window') + '):</b> ';
-    const own = tc.filter(c => constraintIsOwn(data, c));
-    const ownHours = own.reduce((s, c) => s + (c.total_hours || 0), 0);
-    const levels = constraintCapLevels(data, own);
-    if (levels.length) {
-        // Historical observation, dated by the constraint window, not a prediction: each cap bound
-        // output for those hours during the reported months. Its status may have changed since.
-        const list = levels.map(l => (l.pm ? '±' : '') + l.mw + ' MW (' + l.hours.toFixed(1) + 'h bound)').join(', ');
-        return '<b>Historical binding exposure' + through +
-            'this unit’s own output caps (hold points or limits named for it) held output to ' + list +
-            ' vs ' + data.capacity_mw + ' MW nameplate during the reported window. ' +
-            'Output above a cap was not reachable while it bound.';
-    }
-    if (ownHours > 0) {
-        return '<b>Own-unit constraints' + through +
-            own.length + ' constraint' + (own.length > 1 ? 's' : '') +
-            ' named this unit or its station (' + ownHours.toFixed(1) + 'h bound), including commissioning/non-conformance limits and unit caps.';
-    }
-    const top = tc[0];
-    const desc = (top.description || '').replace(/^[A-Za-z]+=\s*/, '');
-    return '<b>Most binding system constraint' + through + esc(desc) + ' (' + (top.total_hours || 0).toFixed(1) +
-        'h bound). The page matched no constraint here to this unit’s DUID or to a limit naming its station; each description says what it limits.';
 }
 
 // Inject (or update) a period label span next to the chart panel's <h3> title
@@ -2581,6 +2583,8 @@ function renderCharts(data) {
             monthLine(monthly.captured_price, 'Captured price', C('info'), '$,.2f'),
             { ...monthLine(monthly.avg_rrp, avgRrpLabel(data), C('neutral'), '$,.2f'), line: { color: C('neutral'), width: 1.5 } },
         ];
+        const basisNote = document.querySelector('[data-avg-rrp-basis]');
+        if (basisNote) basisNote.textContent = avgRrpBasisNote(data);
         Plotly.newPlot('chartPriceCapture', pcTraces, chartLayout({
             height: H.lg,
             xaxis: monthAxis(fmtMonths, 'chartPriceCapture'),
@@ -2971,13 +2975,44 @@ function renderCharts(data) {
         // human-readable classification + description live in the hover only.
         const constraintLabel = (c) => c.id;
 
-        // Credit-relevant summary: own-unit dispatch limits first, then system context.
-        // The summary, the table and the CSV share constraintClass / constraintIsOwn (S3-03:
-        // member-list DUID matching, never an empty-string substring match; plus unit caps
-        // named for the station).
+        // S3-03: own-unit matching via shared member-list helpers (see
+        // constraintMemberDuids above) — never an empty-string substring match.
+        const referencesOwnUnit = (id) => constraintReferencesOwnUnit(data, id);
+
+        // Credit-relevant summary: own-unit dispatch limits first, then system context
         const summaryBox = document.getElementById('constraintSummaryBox');
         if (summaryBox) {
-            let html = constraintSummaryHTML(data, constraintWindowLabel(data));
+            const own = tc.filter(c => referencesOwnUnit(c.id));
+            const ownHours = own.reduce((s, c) => s + c.total_hours, 0);
+            let caps = [];
+            own.forEach(c => {
+                if (c.id.startsWith('C_')) {
+                    const m = c.id.match(/_(\d+)(?:_[GL])?$/);
+                    if (m) caps.push(parseInt(m[1], 10));
+                }
+            });
+            const cap = caps.length ? Math.max(...caps) : null;
+            let html = '';
+            if (cap != null && data.capacity_mw && cap < data.capacity_mw) {
+                // Historical observation, dated by the constraint window — not a
+                // prediction: the hold-point cap bound output during the reported
+                // months. Commissioning status may have changed since.
+                html = '<b>Historical binding exposure (through ' + (constraintWindowLabel(data) || 'reported window') + '):</b> ' +
+                    'this unit\u2019s own hold-point constraints bound output near \u00b1' + cap +
+                    ' MW (' + ownHours.toFixed(1) + 'h bound) vs ' + data.capacity_mw + ' MW nameplate during the reported window. ' +
+                    'Full-nameplate output was not reachable in those months.';
+            } else if (ownHours > 0) {
+                const nOwn = constraintCountIds(own);
+                html = '<b>Own-unit constraints (through ' + (constraintWindowLabel(data) || 'reported window') + '):</b> ' +
+                    nOwn + ' constraint' + (nOwn > 1 ? 's' : '') +
+                    ' referenced this unit directly (' + ownHours.toFixed(1) + 'h bound), including commissioning/non-conformance limits.';
+            } else {
+                const top = tc[0];
+                const desc = (top.description || '').replace(/^[A-Za-z]+=\s*/, '');
+                html = '<b>Most binding system constraint (through ' + (constraintWindowLabel(data) || 'reported window') + '):</b> ' +
+                    desc + ' (' + top.total_hours.toFixed(1) +
+                    'h bound) \u2014 network context rather than a unit-specific limit.';
+            }
             const lagMonth = constraintLagMonth(constraintsAsof, data);
             if (lagMonth) {
                 html = '<span class="pill pill-warn mr-1.5 align-middle" data-constraints-lag><span class="badge-dot"></span>' +
@@ -2992,7 +3027,10 @@ function renderCharts(data) {
         // Ranked table (was a bar chart): the descriptions are prose the bar chart could only put in
         // a hover. Hours carry an inline bar coloured by class; the class is also a word (badge).
         const CLASS_TOKEN = { 'Own unit': 'accent', 'Commissioning': 'warn', 'Non-conformance': 'bad', 'System': 'neutral' };
-        const classify = c => constraintClass(data, c);
+        const classify = c => referencesOwnUnit(c.id) ? 'Own unit'
+            : c.id.startsWith('C_') ? 'Commissioning'
+            : c.id.startsWith('NC') ? 'Non-conformance'
+            : 'System';
         const maxHours = Math.max(...tc.map(c => c.total_hours || 0), 1);
         const rows = tc.map(c => {
             const cls = classify(c);
@@ -3494,8 +3532,8 @@ function buildInfoRows(data) {
             'Units Not Loaded': missing.map(x => x.duid).join(', '),
             'Regions': (data.regions || []).join(', '),
             'Fuel Mix (MW)': Object.entries(data.fuel_mix || {}).map(([f, mw]) => `${f} ${Math.round(mw * 10) / 10}`).join(', '),
-            'Nameplate (MW)': data.capacity_mw != null ? data.capacity_mw : '',
-            'Capacity Factor Basis': 'Nameplate of non-battery units reporting each month',
+            'Registered Capacity (MW)': data.capacity_mw != null ? data.capacity_mw : '',
+            'Capacity Factor Basis': 'Registered capacity of non-battery units reporting each month',
             'Months Before Full Commercial Use': data.excluded_commissioning ? 'Excluded' : 'Included',
             'LGC Eligible': data.lgc_eligible ? 'Yes (every unit)' : 'No (not every unit)',
             'Revenue Basis': revenueBasisNote(data) || 'spot energy revenue',
@@ -3507,7 +3545,13 @@ function buildInfoRows(data) {
         'Region': data.region || '',
         'Fuel Type': data.fuel_category || '',
         'Technology': data.technology || '',
-        'Nameplate (MW)': data.capacity_mw != null ? data.capacity_mw : '',
+        'Registered Capacity (MW)': data.capacity_mw != null ? data.capacity_mw : '',
+        // src/config.py CAPACITY_OVERRIDES: the figure above is this dashboard's correction.
+        'Capacity Correction': !data.capacity_override ? ''
+            : Array.isArray(data.capacity_override.duids)
+                ? 'Includes corrected ' + data.capacity_override.duids.join(', ')
+                : 'Corrected by this dashboard' + (data.capacity_override.registration_list_mw != null
+                    ? '; Registration List ' + data.capacity_override.registration_list_mw + ' MW' : ''),
         'Connection Point': data.connection_point || '',
         'LGC Eligible': data.lgc_eligible ? 'Yes' : 'No',
         'Revenue Basis': revenueBasisNote(data) || 'spot energy revenue',
@@ -3602,8 +3646,10 @@ function buildConstraintRows(data) {
     return c.top_constraints.map(x => ({
         'Constraint ID': x.id,
         // S3-03: explicit member-list matching (station docs carry `duids`,
-        // unit docs a single `duid`); absent/empty DUIDs match nothing. Same class as the table.
-        'Classification': constraintClass(data, x),
+        // unit docs a single `duid`); absent/empty DUIDs match nothing.
+        'Classification': constraintReferencesOwnUnit(data, x.id) ? 'Own unit'
+            : x.id.startsWith('C_') ? 'Commissioning'
+            : x.id.startsWith('NC') ? 'Non-conformance' : 'System',
         'Description': x.description || '',
         'Hours Bound': x.total_hours,
     }));
@@ -3638,7 +3684,7 @@ function buildAssetRows(data) {
                 'Station': a.name || '',
                 'Fuel Type': a.fuel_category || '',
                 'Region': a.region || '',
-                'Nameplate (MW)': a.capacity_mw != null ? a.capacity_mw : '',
+                'Registered Capacity (MW)': a.capacity_mw != null ? a.capacity_mw : '',
                 'In Portfolio CF': a.in_cf ? 'Yes' : 'No (battery)',
                 'Full Commercial Use': a.full_commercial_use || '',
                 'Month': month,

@@ -59,11 +59,11 @@ All metrics are computed at monthly granularity from 5-minute interval data.
 |--------|---------|-------|
 | **Generation (MWh)** | `sum(SCADAVALUE) / 12` | 5-min MW readings converted to MWh. Negatives clipped to zero. |
 | **Implied 100% Merchant Revenue (AUD)** | `sum(SCADAVALUE / 12 × RRP × MLF)` | Revenue assuming 100% merchant (no PPA hedge), MLF in effect on each interval's day (`revenue_aud`). `revenue_loss_adjusted_aud` also applies the DLF and is what the page shows where present. RRP is the settlement price: the 5-minute dispatch price from Oct 2021, the 30-minute trading price before. Excludes FCAS and LGC income. |
-| **Capacity Factor (%)** | `Generation_MWh / (Registered_MW × Hours_in_Month)` | Ratio of actual to theoretical maximum output. A station divides by the registered MW of the members that reported that month (`capacity_basis_mw`), so a never-reporting unit does not dilute it. Registered_MW is the Registration List's Reg Cap; for many batteries and solar farms it is the connection or inverter rating and sits above the same list's Max Cap and the Generation Information register's capacity (LIMBESS1 141 MW against 50 MW), so the page shows the Gen Info figure beside it and flags a gap of 20% or more. |
+| **Capacity Factor (%)** | `Generation_MWh / (Registered_MW × Hours_in_Month)` | Ratio of actual to theoretical maximum output. A station divides by the registered MW of the members that reported that month (`capacity_basis_mw`), so a never-reporting unit does not dilute it; a portfolio does the same and leaves out batteries, whose files report discharge only. Registered_MW is the Registration List's Reg Cap, except for the units in `CAPACITY_OVERRIDES` (below), whose files carry `capacity_override` with the List's own figure: the page calls their capacity corrected and compares Gen Info with the List's figure; for many batteries and solar farms it is the connection or inverter rating and sits above the same list's Max Cap and the Generation Information register's capacity (LIMBESS1 141 MW against 50 MW), so the page shows the Gen Info figure beside it and flags a gap of 20% or more. |
 | **Curtailment proxy (%)** | `1 - (Σ SCADA / Σ AVAILABILITY)` | Solar and wind only. A forecast-to-output shortfall against DISPATCHLOAD `AVAILABILITY` (bid-in availability, which includes outages), not measured curtailment. No grid/mechanical split is published. |
 | **Estimated Economic Curtailment (%)** | `Σ (AVAILABILITY − SCADA) during RRP < $0 / Σ AVAILABILITY` | Solar and wind only. Proxy for voluntary bid-off during negative price periods. It is the negative-price part of the curtailment proxy and is capped at it. |
 | **Captured Price (AUD/MWh)** | `sum(SCADAVALUE × RRP) / sum(SCADAVALUE)` | Volume-weighted average price received when actually generating. |
-| **Avg Regional RRP (AUD/MWh)** | `mean(RRP)` over the intervals the unit reported SCADA | The regional time-weighted average for a unit that reports every interval; a unit with gaps is compared with its own intervals only (Aug 2026: 116 of 122 NSW units at $75.71, ERB02 $72.14). A station or portfolio weights each member's average by that member's generation, the weights its captured price uses (`avg_rrp_weighting: generation`); a month with no generation has none. |
+| **Avg Regional RRP (AUD/MWh)** | `mean(RRP)` over the intervals the unit reported SCADA | The regional time-weighted average for a unit that reports every interval; a unit with gaps is compared with its own intervals only (Aug 2026: 116 of 122 NSW units at $75.71, ERB02 $72.14). A station or portfolio weights each member's average by that member's generation, the weights its captured price uses (`avg_rrp_weighting: generation`); a month with no generation has none. A unit whose months merge a predecessor DUID's (HPR1, WKIEWA1) weights each DUID's average by its generation in those months (`lineage_avg_rrp_weighting: generation`), and the page's label says so. |
 | **Price Capture Ratio** | `Captured_Price / Avg_RRP` | >1.0 = captures premium prices. <1.0 = captures below-average prices (common for solar). |
 | **Peer percentile** | share of peers below the unit, ties counted half | Peers are units of the same kind of plant in the same region, or NEM-wide when the region has fewer than 5 others, over the 12 months most unit files end at. The kind is AEMO Generation Information's technology, split by its detail: coal, open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped and run-of-river hydro, solar, wind, battery (solar, wind and battery units without Gen Info fall back to the fuel); it must agree with the Registration List fuel, and a unit of unknown or mixed type (Gen Info "Other", landfill gas listed as a gas turbine, gas or hydro before Gen Info's detail is published) is neither ranked nor a peer. A unit counts only with all 12 months of generation, capacity factor and revenue published, output for at least 12 months before the window, and no Gen Info unit listed as anything but In Service or Announced Withdrawal. Revenue is per registered MW, capacity factor the mean of the monthly values, MLF the latest final (same year only); generation is not ranked (its rank tracked unit size). Where registered and Gen Info capacity differ by 20% or more the per-MW and CF ranks say so. Solar is not split fixed from tracking. |
 | **Price Distribution** | Generation-weighted histogram across 22 bins | `< -100`, then $10 bins from −100 to 100, then `> 100` AUD/MWh (`config.PRICE_BINS`); per-bin MWh are published alongside the shares. |
@@ -151,8 +151,8 @@ The AER re-publishes a small quarterly CSV suite ~6–8 weeks after quarter end 
 
 The Binding Network Constraints panel maps the generator's connection point to constraints via `SPDCONNECTIONPOINTCONSTRAINT` and counts binding hours (marginal value > 0) from `DISPATCHCONSTRAINT`. A credit-translation summary callout then:
 
-- **Detects the unit's own output caps**: a constraint whose ID names a member DUID (commissioning hold points such as `C_V_LANCSF1_040`), or whose description limits this station by name, however worded ("Limit Yatpool solar farm upper limit to 25 MW", "Discretionary 0 MW upper limit on Tungatinah", "Limit Kennedy Energy park to 70%"). A limit naming other stations too is a group limit, not the unit's own. It lists every cap level below nameplate with the hours each bound (Gannawarra: 30 MW for 444.0 h, 0 MW for 273.7 h). A cap the fleet shows other units share (two DUIDs at the same station and fuel) is not compared with one unit's nameplate
-- **Classifies each constraint** from the AEMO ID taxonomy and the description: **Own unit** (its ID names the DUID, or its limit names the station), **Commissioning** (hold-point caps), **Non-conformance**, and **System** (where `N>` / `N>>` are system-normal trip constraints). When nothing matches, the callout says only that the page matched no constraint to the unit; each description says what it limits
+- **Detects own-unit commissioning hold-point constraints** of the form `C_N_<DUID>_<MW>` and compares the cap against the unit's nameplate — a cap below nameplate signals reduced available capacity during commissioning, a direct input to credit capacity assessment
+- **Classifies each constraint** from the AEMO ID taxonomy: **Own unit** (the DUID's own constraint), **Commissioning** (hold-point caps), **Non-conformance**, and **System** — where `N>` / `N>>` are system-normal trip constraints
 - **Readable bar labels**, with the raw constraint ID preserved in the hover tooltip
 
 ---
@@ -169,7 +169,7 @@ A single-page static site built with vanilla HTML/CSS/JS and [Plotly.js](https:/
 - **Time selector**: 3M / 6M / 12M / 3Y / 5Y for the monthly performance group (KPIs, MLF and the fixed-window panels are not affected)
 - **Duration selector**: The Regional Price Spreads panel parameterizes the capture window (1h / 2h / 4h / 8h / Decile)
 - **Energy offers and FCAS participation**: per-DUID offer behaviour (BIDDAYOFFER_D + BIDPEROFFER_D) and FCAS offers (BIDPEROFFER_D), offer-based estimates, never settled revenue
-- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System, with a credit-translation callout listing each own output cap below nameplate (hold points and limits naming the station) and the hours it bound
+- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System, with a credit-translation callout comparing commissioning caps to nameplate
 - **Scope labelling**: Market-level panels are explicitly labelled (regional average / applies to every unit in the region) so they are not mistaken for generator-level data
 - **Methodology tooltips**: Hover over any chart title for formula, methodology, and caveats
 - **Export**: CSV and XLSX of every block on the page
@@ -188,7 +188,7 @@ A single-page static site built with vanilla HTML/CSS/JS and [Plotly.js](https:/
 10. **Energy offers — this unit** — offer factors and the day/month bid stack
 11. **Regional FCAS Prices** — regional averages, labelled as such
 12. **Regional Price Spreads (BESS Arbitrage)** — market-level, duration-parameterized
-13. **Binding Network Constraints** — hours bound per constraint, classified, with the data window labelled
+13. **Binding Network Constraints** — hours bound per constraint, classified, with the data window labelled. The table and heatmap cover the same 15 IDs (most hours bound). A description AEMO reworded is one row with the latest wording; a different limit under the same ID (`#GPWFWST2_E1` at <= 5 MW, then <= 126 MW) is its own row, so an ID's rows add up to its heatmap line
 
 ## Running Locally
 
@@ -339,9 +339,12 @@ Generators that have been physically uprated but whose registration data was nev
 | DUID | Registered MW | Override MW | Reason |
 |------|--------------|-------------|--------|
 | HUMENSW | 29 | 58 | Both Hume NSW units dispatch under one DUID; registered at single-unit capacity |
+| HUMEV | 29 | 58 | Hume's output switches between its NSW and VIC DUIDs; AEMO dispatched HUMEV at 40 MW in Nov 2026 |
 | LOYYB1 | 500 | 580 | Loy Yang B Unit 1 uprated; AEMO constraint `#LOYYB1_E1` caps at 580 MW |
 | LOYYB2 | 500 | 580 | Loy Yang B Unit 2 uprated; peak SCADA consistently ~585 MW |
 | BARRON-1/2 | 21 | 33.2 | Capacity corrected; retroactive history fix applied (peak SCADA consistently above registered capacity) |
+
+HUMENSW and HUMEV each carry Hume's 58 MW station total, because either DUID can carry the whole station's output. Each one's own page and capacity factor are right, but they are one station counted twice: a portfolio holding both counts 116 MW, so its capacity reads high and its capacity factor low, and the page's portfolio view says so.
 
 The pipeline runs an automated audit (`src/audit_cf.py`) after each aggregation that flags DUIDs with CF > 1.0 in three or more months, reporting whether they are already overridden or need investigation.
 
