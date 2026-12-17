@@ -148,10 +148,9 @@ The AER re-publishes a small quarterly CSV suite ~6–8 weeks after quarter end 
 
 ### Binding network constraints — credit translation
 
-The Binding Network Constraints panel maps the generator's connection point to constraints via `SPDCONNECTIONPOINTCONSTRAINT` and counts binding hours (marginal value > 0) from `DISPATCHCONSTRAINT`. A credit-translation summary callout then:
+The Binding Network Constraints panel maps the generator's connection point to constraints via `SPDCONNECTIONPOINTCONSTRAINT` and counts binding hours (marginal value > 0) from `DISPATCHCONSTRAINT`. Above the table, one line says how many of the listed constraints have an ID naming this unit (on a station page, which member each names) and the hours on their rows. The page does not judge whether a limit caps the unit, its station or a group of stations, and does not compare a cap's MW with the unit's capacity: each description says what it limits. The table:
 
-- **Detects own-unit commissioning hold-point constraints** of the form `C_N_<DUID>_<MW>` and compares the cap against the unit's nameplate — a cap below nameplate signals reduced available capacity during commissioning, a direct input to credit capacity assessment
-- **Classifies each constraint** from the AEMO ID taxonomy: **Own unit** (the DUID's own constraint), **Commissioning** (hold-point caps), **Non-conformance**, and **System** — where `N>` / `N>>` are system-normal trip constraints
+- **Classifies each constraint** from the AEMO ID taxonomy: **Own unit** (the ID contains the DUID; a station page shows the member it names), **Commissioning** (`C_` IDs), **Non-conformance** (`NC`), and **System** (every other ID; `N>` / `N>>` are system-normal trip constraints). The class follows the ID only, so a limit that names the station in its description but not in its ID (Yatpool's `V_YATPSF_FLT_25`) reads System
 - **Readable bar labels**, with the raw constraint ID preserved in the hover tooltip
 
 ---
@@ -168,7 +167,7 @@ A single-page static site built with vanilla HTML/CSS/JS and [Plotly.js](https:/
 - **Time selector**: 3M / 6M / 12M / 3Y / 5Y for the monthly performance group (KPIs, MLF and the fixed-window panels are not affected)
 - **Duration selector**: The Regional Price Spreads panel parameterizes the capture window (1h / 2h / 4h / 8h / Decile)
 - **Energy offers and FCAS participation**: per-DUID offer behaviour (BIDDAYOFFER_D + BIDPEROFFER_D) and FCAS offers (BIDPEROFFER_D), offer-based estimates, never settled revenue
-- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System, with a credit-translation callout comparing commissioning caps to nameplate
+- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System by their ID, with a line counting the listed constraints whose ID names the unit (or a member) and their hours
 - **Scope labelling**: Market-level panels are explicitly labelled (regional average / applies to every unit in the region) so they are not mistaken for generator-level data
 - **Methodology tooltips**: Hover over any chart title for formula, methodology, and caveats
 - **Export**: CSV and XLSX of every block on the page

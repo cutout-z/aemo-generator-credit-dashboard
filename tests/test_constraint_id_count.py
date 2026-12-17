@@ -25,6 +25,8 @@ def test_a_split_constraint_counts_once():
 
 
 def test_the_summary_counts_ids():
+    # The summary line (constraintSummaryHTML, credit-20261217-48) counts listed constraints by ID.
     page = PAGE.read_text()
-    assert "const nOwn = constraintCountIds(own);" in page
+    body = page.split("function constraintSummaryHTML")[1].split("\nfunction ")[0]
+    assert "constraintCountIds(tc)" in body
     assert "own.length" not in page
