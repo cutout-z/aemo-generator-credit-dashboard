@@ -152,7 +152,7 @@ The AER re-publishes a small quarterly CSV suite ~6–8 weeks after quarter end 
 The Binding Network Constraints panel maps the generator's connection point to constraints via `SPDCONNECTIONPOINTCONSTRAINT` and counts binding hours (marginal value > 0) from `DISPATCHCONSTRAINT`.
 
 - **Classifies each constraint** from the AEMO ID taxonomy: **Own unit** (the DUID's own constraint), **Commissioning** (hold-point caps), **Non-conformance**, and **System** — where `N>` / `N>>` are system-normal trip constraints
-- **Dated unit cap**: on a single-unit page, a line above the table names each upper limit on the unit's own output, read strictly from its published ID and description (a hold point, zero limit or energy limit naming that DUID, below its capacity, one limit per ID), with only the months it bound and the hours in each; station pages and shared, lower, conditional or charge-side limits get no line
+- **Dated unit cap**: on a single-unit page, a line above the table names the caps on the unit's own output it can identify among the constraints listed: a hold point or zero limit whose constraint ID names the DUID and carries the MW figure, with a description that agrees, below capacity. It gives only the months each bound and the hours in each; other limits may apply, and station pages and shared, lower, conditional, charge-side or energy-limit (`#<DUID>_E`) rows get no line
 
 ---
 

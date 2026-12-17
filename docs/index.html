@@ -596,7 +596,7 @@
                     <h3>Binding Network Constraints</h3><button type="button" class="info-btn" aria-label="Methodology"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg></button>
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
-                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT. On a single-unit page, a line above the table names each upper limit on the unit's own output (read strictly from its published ID and description) with the months it bound and the hours in each.
+                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT. On a single-unit page, a line above the table names the caps on the unit's own output that it can identify among the constraints listed (a hold point or zero limit whose ID carries the MW figure), with the months they bound and the hours in each; other limits may apply.
                         <div class="tooltip-caveat">~20% of generators lack connection point data. Constraint mapping is approximate.</div>
                     </div>
                 </div>
@@ -2017,8 +2017,9 @@ function constraintLagMonth(asof, data) {
 }
 
 // A dated cap on a unit page: when a constraint row is an upper limit on this unit's own
-// output, name the months it bound, with the hours in each. A row qualifies only by a
-// strict reading of its published ID and description; anything less certain shows nothing.
+// output, name the months it bound, with the hours in each. A row qualifies only when the
+// MW figure is in the constraint ID itself (a hold point or a ZERO limit) and the published
+// description agrees with it; anything less certain shows nothing.
 function unitCapLimit(data, siblings, id, desc) {
     const duid = String(data.duid || '').toUpperCase();
     const I = String(id || '').toUpperCase();
@@ -2050,11 +2051,8 @@ function unitCapLimit(data, siblings, id, desc) {
         t = d.match(/^(.+?) (?:upper limit of 0 MW|Energy limit <= 0 MW)$/i);
         return t && namesThisUnit(t[1]) ? 0 : null;
     }
-    // The unit's own energy upper limit: #<DUID>_E[n], "<code>.ENERGY * 1 <= X (Wt = n)"
-    if (new RegExp('^#' + q + '_E\\d*$').test(I)) {
-        t = d.match(/^[A-Z0-9]+\.ENERGY \* 1 <= (\d+(?:\.\d+)?) \(Wt = \d+\)$/);
-        return t ? parseFloat(t[1]) : null;
-    }
+    // No #<DUID>_E<n> energy limits: AEMO keeps one such ID while the limit in it changes, and
+    // only the newest description is published, so its months cannot be tied to one MW figure.
     return null;
 }
 
@@ -2087,31 +2085,37 @@ function unitCapRows(data, index) {
     return out;
 }
 
-function unitCapMonths(cap) {
+// The months one cap bound. Every month is listed with its hours; a cap with more than three
+// months is shortened to a count and its latest month only when the whole line would run past
+// about two lines of the desktop box.
+function unitCapMonths(cap, short) {
     const ms = cap.months;
-    if (ms.length > 3) {
+    if (short && ms.length > 3) {
         const total = ms.reduce((a, m) => a + m.hours, 0);
-        return 'in ' + ms.length + ' months between ' + fmtMonthLong(ms[0].month) + ' and ' +
-            fmtMonthLong(ms[ms.length - 1].month) + ' (' + total.toFixed(1) + ' h bound across them)';
+        return 'in ' + ms.length + ' months, latest ' + fmtMonthLong(ms[ms.length - 1].month) + ' (' + total.toFixed(1) + ' h in all)';
     }
-    const parts = ms.map(m => fmtMonthLong(m.month) + ' (' + m.hours.toFixed(1) + ' h bound)');
+    const parts = ms.map(m => fmtMonthLong(m.month) + ' (' + m.hours.toFixed(1) + '\u00a0h)');  // keeps "3.5 h" on one line
     return 'in ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]);
 }
 
-// The line itself: each cap with only the months it bound, the page's capacity word
-// (registered, or corrected for a unit this dashboard corrects) and the source IDs.
+// The line itself: each cap with only the months it bound (the data says when a cap bound,
+// not when it applied), the page's capacity word (registered, or corrected for a unit this
+// dashboard corrects) and the source IDs.
 function unitCapHTML(data, index) {
     const caps = unitCapRows(data, index)
         .sort((a, b) => a.months[0].month.localeCompare(b.months[0].month) || a.mw - b.mw);
     if (!caps.length) return '';
     const basis = (data.capacity_override ? 'corrected' : 'registered');
-    const text = caps.length > 3
-        ? 'Capped by ' + caps.length + ' of its own upper limits, each below its ' + data.capacity_mw + ' MW ' + basis + '; the table lists each.'
-        : 'Capped ' + caps.map(c => 'at ' + c.mw + ' MW ' + unitCapMonths(c)).join('; ') +
-          ', against ' + data.capacity_mw + ' MW ' + basis + '. Source' + (caps.length > 1 ? 's' : '') + ': ' +
-          caps.map(c => c.id).join(', ') + '.';
-    const title = 'Hours bound by month: ' + caps.map(c => c.id + ' ' +
-        c.months.map(m => fmtMonthLong(m.month) + ' ' + m.hours.toFixed(1) + ' h').join(', ')).join('; ');
+    const line = (short) => 'Own cap' + (caps.length > 1 ? 's' : '') + ' ' +
+        caps.map(c => 'of ' + c.mw + ' MW bound ' + unitCapMonths(c, short)).join('; ') +
+        ', against ' + data.capacity_mw + ' MW ' + basis + '. Source' + (caps.length > 1 ? 's' : '') + ': ' +
+        caps.map(c => c.id).join(', ') + '.';
+    const full = line(false);
+    const text = full.length <= 300 ? full : line(true);  // 300 characters: two lines of the box at 1400 px
+    let title = 'Hours bound by month: ' + caps.map(c => c.id + ' ' +
+        c.months.map(m => fmtMonthLong(m.month) + ' ' + m.hours.toFixed(1) + ' h').join(', ')).join('; ') + '.';
+    if (caps.some(c => c.mw === 0)) title += ' Hours at a 0 MW cap can include hours the unit would not have run anyway, such as night on a solar farm.';
+    title += ' Other limits on this unit may apply that the constraint IDs do not identify.';
     return '<span class="align-middle" data-unit-cap title="' + esc(title) + '">' + esc(text) + '</span>';
 }
 
