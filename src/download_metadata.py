@@ -57,6 +57,14 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
         cached = pd.read_feather(feather_path)
         if _cache_is_valid(cached):
             logger.info("Loading cached generator metadata")
+            # A cache written before an override was added still holds the
+            # registered figure; the corrections apply on every load, and the
+            # cache is rewritten when they change it, so the processed-cache
+            # copy published from it carries the corrected figure too.
+            registered = cached["CAPACITY_MW"].copy()
+            cached = _apply_capacity_overrides(cached)
+            if not cached["CAPACITY_MW"].equals(registered):
+                cached.to_feather(feather_path)
             return cached
         logger.warning(
             "Cached generator metadata is invalid (rows outside the five NEM "
@@ -73,15 +81,7 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
     df = _parse_registration_list(xls_path)
 
     # Apply known capacity corrections (stale or unit-level registrations)
-    if config.CAPACITY_OVERRIDES:
-        for duid, corrected_mw in config.CAPACITY_OVERRIDES.items():
-            mask = df["DUID"] == duid
-            if mask.any():
-                original = df.loc[mask, "CAPACITY_MW"].values[0]
-                df.loc[mask, "CAPACITY_MW"] = corrected_mw
-                logger.info(
-                    f"Capacity override applied: {duid} {original} MW → {corrected_mw} MW"
-                )
+    df = _apply_capacity_overrides(df)
 
     logger.info(f"Total generator metadata: {len(df)} DUIDs")
 
@@ -89,6 +89,23 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
     df.to_feather(feather_path)
     _drop_stale_genset_caches(cache_path)
     logger.info(f"Cached {len(df)} generators to {feather_path}")
+    return df
+
+
+def _apply_capacity_overrides(df: pd.DataFrame) -> pd.DataFrame:
+    """Set CAPACITY_MW to config.CAPACITY_OVERRIDES for the DUIDs it lists.
+
+    Idempotent, so it runs on a fresh parse and on every cached load alike.
+    """
+    for duid, corrected_mw in config.CAPACITY_OVERRIDES.items():
+        mask = df["DUID"] == duid
+        if mask.any():
+            original = df.loc[mask, "CAPACITY_MW"].values[0]
+            if original != corrected_mw:
+                df.loc[mask, "CAPACITY_MW"] = corrected_mw
+                logger.info(
+                    f"Capacity override applied: {duid} {original} MW → {corrected_mw} MW"
+                )
     return df
 
 

@@ -219,7 +219,7 @@ def test_generator_json_matches_feather(pipeline_run):
 
 
 def test_market_and_manifest_outputs(pipeline_run):
-    _, docs_dir, _ = pipeline_run
+    _, docs_dir, label = pipeline_run
     market = json.loads((docs_dir / "market_daily.json").read_text())
     regions = market["regions"]
     assert set(REGIONS) <= set(regions)
@@ -231,5 +231,6 @@ def test_market_and_manifest_outputs(pipeline_run):
     from src.run_status import validate_manifest
     assert validate_manifest(manifest) == []
     assert manifest["outputs"]["generator_files"] == len(DUIDS)
+    assert manifest["outputs"]["data_through_month"] == label   # the page's "Data to <month>"
     expected = FIXED_NOW - pd.Timedelta(days=20)
     assert _month() == (expected.year, expected.month)

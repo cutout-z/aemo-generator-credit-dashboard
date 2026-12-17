@@ -309,10 +309,15 @@ PRICE_BIN_LABELS = (
 # capacity figures. These overrides correct known errors identified via sustained
 # CF > 1.0 in SCADA data.
 #
-# HUMENSW: registered at 29 MW (one unit) but both units dispatch under this DUID;
-#          station total is 2 × 29 MW = 58 MW. HUMEV (VIC side) is a separate DUID.
+# HUMENSW / HUMEV: Hume's two 29 MW units (58 MW station) are dispatched under
+#          either regional DUID, and output switches between them. Each DUID is
+#          registered at one unit's 29 MW, but either can carry both units:
+#          HUMENSW runs ~40 MW for months at a time, and AEMO dispatch cleared
+#          HUMEV at 40 MW (availability 40) on 9-13 Nov 2026 while HUMENSW sat at
+#          0, a daily CF of 1.35 against 29 MW. Both take the station total.
 CAPACITY_OVERRIDES: dict[str, float] = {
     "HUMENSW": 58.0,
+    "HUMEV": 58.0,
     # Loy Yang B units uprated from 500 MW; AEMO constraint #LOYYB1_E1 caps at 580 MW,
     # peak SCADA ~585 MW. Registration List still shows 500 MW.
     "LOYYB1": 580.0,
