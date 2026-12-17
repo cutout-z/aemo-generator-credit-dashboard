@@ -1033,6 +1033,8 @@ def attach_geninfo_doc(
             "site_name": _clean_json(r.get("site_name")),
             "region": _clean_json(r.get("region")),
             "technology": _clean_json(r.get("technology")),
+            # Splits gas (OCGT, CCGT, steam) and hydro (dam, pumped, run of river) for peer groups.
+            "technology_detail": _clean_json(r.get("technology_detail")),
             "commitment_status": _clean_json(r.get("commitment_status")),
             "capacity_mw": _clean_json(r.get("capacity_mw")),
             "storage_mwh": _clean_json(r.get("storage_mwh")),
