@@ -35,6 +35,7 @@ HELPERS = [
     "fmtMonth",
     "fmtMonthLong",
     "unitCapLimit",
+    "unitCapBasis",
     "unitCapRows",
     "unitCapMonths",
     "unitCapHTML",

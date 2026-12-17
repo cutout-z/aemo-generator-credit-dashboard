@@ -596,7 +596,7 @@
                     <h3>Binding Network Constraints</h3><button type="button" class="info-btn" aria-label="Methodology"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg></button>
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
-                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT. On a single-unit page, a line above the table names the caps on the unit's own output that it can identify among the constraints listed (a hold point or zero limit whose ID carries the MW figure), with the months they bound and the hours in each; other limits may apply.
+                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT. On a single-unit page, a line above the table names the caps on the unit's own output that it can identify among the constraints listed (a hold point or zero limit whose ID carries the MW figure, at most 90% of the smaller of registered and Gen Info capacity, and consistent with the unit's monthly generation), with the months they bound and the hours in them; other limits may apply.
                         <div class="tooltip-caveat">~20% of generators lack connection point data. Constraint mapping is approximate.</div>
                     </div>
                 </div>
@@ -2019,7 +2019,9 @@ function constraintLagMonth(asof, data) {
 // A dated cap on a unit page: when a constraint row is an upper limit on this unit's own
 // output, name the months it bound, with the hours in each. A row qualifies only when the
 // MW figure is in the constraint ID itself (a hold point or a ZERO limit) and the published
-// description agrees with it; anything less certain shows nothing.
+// description agrees with it; anything less certain shows nothing. `siblings` is true when
+// another unit shares this unit's station or DUID stem: the description must then carry the
+// unit's number.
 function unitCapLimit(data, siblings, id, desc) {
     const duid = String(data.duid || '').toUpperCase();
     const I = String(id || '').toUpperCase();
@@ -2030,7 +2032,7 @@ function unitCapLimit(data, siblings, id, desc) {
     // A sum of units ("1 + 2 + 3", "WF + Port Lincoln GT3"); a leading "+" is only a sign.
     if (/\d\s*\+\s*\d|[A-Za-z)]\s*\+\s*[A-Za-z(]/.test(d)) return null;
     const q = duid.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
-    // On a station with other units, the description must carry this unit's number.
+    // Beside other units (same station or DUID stem), the description must carry this unit's number.
     const unitNo = (duid.match(/(\d+)$/) || [])[1];
     const namesThisUnit = (name) => !siblings || (unitNo != null && new RegExp('(^|[^0-9.])0*' + parseInt(unitNo, 10) + '($|[^0-9.])').test(name));
     let m, t;
@@ -2056,23 +2058,47 @@ function unitCapLimit(data, siblings, id, desc) {
     return null;
 }
 
+// The capacity a cap is set against: the smaller of the header's registered (or corrected)
+// figure and AEMO Gen Info's, labelled with where it comes from.
+function unitCapBasis(data) {
+    const reg = Number(data && data.capacity_mw);
+    const units = (data && data.gen_info && Array.isArray(data.gen_info.units)) ? data.gen_info.units : [];
+    const gi = units.map(u => u && u.capacity_mw).filter(v => typeof v === 'number' && isFinite(v)).reduce((a, v) => a + v, 0);
+    const regWord = data && data.capacity_override ? 'corrected' : 'registered';
+    if (gi > 0 && (!(reg > 0) || gi < reg)) return { mw: Math.round(gi * 10) / 10, word: 'Gen Info' };
+    return reg > 0 ? { mw: reg, word: regWord } : null;
+}
+
 function unitCapRows(data, index) {
     const c = data && data.constraints;
     const tc = c && c.top_constraints;
     if (!data || data.type || !data.duid || !Array.isArray(tc)) return [];
     if (Array.isArray(data.duids) && data.duids.length > 1) return [];
-    const cap = Number(data.capacity_mw);
-    if (!(cap > 0)) return [];
+    // Registered capacity overstates many batteries (a 500 MW battery registered at 755 MW), so a
+    // cap counts only at or below 90% of the smaller of registered and Gen Info capacity.
+    const UNIT_CAP_SHARE = 0.9;
+    const basis = unitCapBasis(data);
+    if (!basis) return [];
+    // Generation check: a binding upper limit holds output at the cap, so cap MW x hours bound in a
+    // month must not exceed that month's generation by more than 5% plus 1 MWh (a month with no
+    // published generation counts as 0 MWh; a 0 MW cap needs none). A cap that fails is not shown.
+    const FIT_SHARE = 0.05, FIT_SLACK_MWH = 1;
+    const genMonths = (data.monthly && Array.isArray(data.monthly.months)) ? data.monthly.months : [];
+    const gen = (data.monthly && Array.isArray(data.monthly.generation_mwh)) ? data.monthly.generation_mwh : [];
+    const genIn = (mo) => { const i = genMonths.indexOf(mo); return i < 0 ? 0 : (Number(gen[i]) || 0); };
     const hm = (c.heatmap) || {};
     const months = Array.isArray(hm.months) ? hm.months : [];
     const station = data.station_name;
-    // Without the index, assume other units share the station (the stricter reading).
+    const stem = (d) => String(d || '').toUpperCase().replace(/\d+$/, '');
+    // Another unit on the same station or with the same DUID stem (ERB01 and ERB02, SNB01 and
+    // SNB02); without the index, assume one exists (the stricter reading).
     const siblings = !Array.isArray(index) || !index.length ||
-        index.some(g => g && !g.type && g.duid && g.duid !== data.duid && station && g.station_name === station);
+        index.some(g => g && !g.type && g.duid && g.duid !== data.duid &&
+            ((station && g.station_name === station) || stem(g.duid) === stem(data.duid)));
     const out = [];
     for (const row of tc) {
         const mw = unitCapLimit(data, siblings, row.id, row.description);
-        if (mw == null || !(mw < cap)) continue;
+        if (mw == null || !(mw <= UNIT_CAP_SHARE * basis.mw)) continue;
         // One ID with several limits: its months cannot be split between them.
         if (tc.filter(r => r.id === row.id).length !== 1) continue;
         const hrs = hm.constraints && hm.constraints[row.id];
@@ -2080,7 +2106,9 @@ function unitCapRows(data, index) {
         const sum = hrs.reduce((a, v) => a + (Number(v) || 0), 0);
         if (Math.abs(sum - Number(row.total_hours)) > 0.05 * (months.length + 1)) continue;
         const bound = months.map((mo, i) => ({ month: mo, hours: Number(hrs[i]) || 0 })).filter(x => x.hours > 0);
-        if (bound.length) out.push({ id: row.id, mw, months: bound });
+        if (!bound.length) continue;
+        if (bound.some(x => mw * x.hours > genIn(x.month) * (1 + FIT_SHARE) + FIT_SLACK_MWH)) continue;
+        out.push({ id: row.id, mw, months: bound });
     }
     return out;
 }
@@ -2099,22 +2127,24 @@ function unitCapMonths(cap, short) {
 }
 
 // The line itself: each cap with only the months it bound (the data says when a cap bound,
-// not when it applied), the page's capacity word (registered, or corrected for a unit this
-// dashboard corrects) and the source IDs.
+// not when it applied), the capacity it was tested against with its source, and the source
+// IDs. On a solar unit, hours at a 0 MW cap can include night, and the line says so.
 function unitCapHTML(data, index) {
     const caps = unitCapRows(data, index)
         .sort((a, b) => a.months[0].month.localeCompare(b.months[0].month) || a.mw - b.mw);
     if (!caps.length) return '';
-    const basis = (data.capacity_override ? 'corrected' : 'registered');
+    const basis = unitCapBasis(data);
+    const solar = data.fuel_category === 'Solar';
+    const night = (c) => (solar && c.mw === 0 ? ', hours that can include night' : '');
     const line = (short) => 'Own cap' + (caps.length > 1 ? 's' : '') + ' ' +
-        caps.map(c => 'of ' + c.mw + ' MW bound ' + unitCapMonths(c, short)).join('; ') +
-        ', against ' + data.capacity_mw + ' MW ' + basis + '. Source' + (caps.length > 1 ? 's' : '') + ': ' +
+        caps.map(c => 'of ' + c.mw + ' MW bound ' + unitCapMonths(c, short) + night(c)).join('; ') +
+        ', against ' + basis.mw + ' MW ' + basis.word + '. Source' + (caps.length > 1 ? 's' : '') + ': ' +
         caps.map(c => c.id).join(', ') + '.';
     const full = line(false);
     const text = full.length <= 300 ? full : line(true);  // 300 characters: two lines of the box at 1400 px
     let title = 'Hours bound by month: ' + caps.map(c => c.id + ' ' +
         c.months.map(m => fmtMonthLong(m.month) + ' ' + m.hours.toFixed(1) + ' h').join(', ')).join('; ') + '.';
-    if (caps.some(c => c.mw === 0)) title += ' Hours at a 0 MW cap can include hours the unit would not have run anyway, such as night on a solar farm.';
+    if (solar && caps.some(c => c.mw === 0)) title += ' Hours at a 0 MW cap can include night, when a solar farm makes nothing anyway.';
     title += ' Other limits on this unit may apply that the constraint IDs do not identify.';
     return '<span class="align-middle" data-unit-cap title="' + esc(title) + '">' + esc(text) + '</span>';
 }
