@@ -183,8 +183,14 @@
                 ? round(priced.reduce((a, p) => a + row(p).cp * (isNum(row(p).gen) ? row(p).gen : 0), 0) / pricedGen, 2)
                 : null;
             out.captured_price.push(cp);
-            const rrps = present.map(p => row(p).rrp).filter(isNum);
-            const rrp = rrps.length ? round(rrps.reduce((a, b) => a + b, 0) / rrps.length, 2) : null;
+            // Regional average, weighted by the same generation as the captured price (members
+            // with a captured price and output this month), so the ratio compares like with like.
+            // An unweighted mean let an idle member, or one in a cheaper region, move it
+            // (credit-20261217-35: TORRB2, 0 MWh, pulled a five-region mean to $96.58 against a
+            // generation-weighted $124.25). No generation, no average.
+            const rrpSet = priced.filter(p => isNum(row(p).rrp) && isNum(row(p).gen) && row(p).gen > 0);
+            const rrpGen = sum(rrpSet, p => row(p).gen);
+            const rrp = rrpGen > 0 ? round(rrpSet.reduce((a, p) => a + row(p).rrp * row(p).gen, 0) / rrpGen, 2) : null;
             out.avg_rrp.push(rrp);
             out.price_capture_ratio.push(cp && rrp ? round(cp / rrp, 4) : null);
 
@@ -221,6 +227,7 @@
             monthly.captured_price = out.captured_price;
             monthly.avg_rrp = out.avg_rrp;
             monthly.price_capture_ratio = out.price_capture_ratio;
+            monthly.avg_rrp_weighting = 'generation';
         }
         if (has('revenue_mlf_status')) monthly.revenue_mlf_status = out.revenue_mlf_status;
 

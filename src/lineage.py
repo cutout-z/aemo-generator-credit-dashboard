@@ -132,8 +132,10 @@ def _combine_month(group: pd.DataFrame, capacity: float | None) -> dict:
         cp = _wmean(group["captured_price"], gen)
         out["captured_price"] = None if cp is None else round(cp, 2)
     if "avg_rrp" in cols:
-        ar = group["avg_rrp"].dropna()
-        out["avg_rrp"] = round(float(ar.mean()), 2) if not ar.empty else None
+        # Weighted like captured_price, so their ratio compares the same intervals' mix
+        # (credit-20261217-35); a plain mean let a DUID with a few MWh move it as much as the rest.
+        ar = _wmean(group["avg_rrp"], gen)
+        out["avg_rrp"] = None if ar is None else round(ar, 2)
     if "price_capture_ratio" in cols:
         cp, ar = out.get("captured_price"), out.get("avg_rrp")
         out["price_capture_ratio"] = round(cp / ar, 4) if cp is not None and ar else None
