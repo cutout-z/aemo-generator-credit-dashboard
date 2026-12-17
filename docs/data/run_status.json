@@ -1,23 +1,26 @@
 {
  "guards": {
-  "daily_age_days": 44,
+  "daily_age_days": 17,
   "daily_freshness": "pass",
-  "monthly_age_days": 44,
+  "monthly_age_days": 17,
   "monthly_freshness": "pass"
  },
  "outputs": {
+  "data_through_month": "2026-11",
   "generator_files": 581,
+  "peers_file": true,
+  "peers_rule_version": 2,
   "processed_cache_snapshot": true
  },
  "run": {
-  "finished_utc": "2026-12-14T21:19:34Z",
+  "finished_utc": "2026-12-17T21:20:42Z",
   "mode": "incremental",
   "months_back": 2,
   "problems": [
    "aer_qa: degraded \u2014 AER edition 2026Q2 older than expected 2026Q3"
   ],
   "result": "degraded",
-  "started_utc": "2026-12-14T21:15:03Z"
+  "started_utc": "2026-12-17T21:15:03Z"
  },
  "schema_version": 1,
  "sources": {
@@ -62,7 +65,7 @@
    "status": "ok"
   },
   "loss_factors": {
-   "asof_month": "2026-10",
+   "asof_month": "2026-11",
    "attempted_months": 1,
    "details": {
     "source": "download"
@@ -74,10 +77,10 @@
    "status": "ok"
   },
   "market_factors": {
-   "asof_month": "2026-10",
-   "attempted_months": 27,
+   "asof_month": "2026-11",
+   "attempted_months": 28,
    "error": null,
-   "months_with_data": 27,
+   "months_with_data": 28,
    "note": null,
    "retained_last_good": false,
    "status": "ok"
@@ -87,7 +90,7 @@
    "attempted_months": 1,
    "details": {
     "draft_fy": null,
-    "last_modified": "Mon, 07 Dec 2026 17:01:44 GMT",
+    "last_modified": "Thu, 17 Dec 2026 11:58:45 GMT",
     "source": "download"
    },
    "error": null,
@@ -97,19 +100,19 @@
    "status": "ok"
   },
   "network_outages": {
-   "asof_month": "2026-10",
+   "asof_month": "2026-11",
    "attempted_months": 2,
    "error": null,
-   "months_with_data": 4,
+   "months_with_data": 5,
    "note": "same month, source unchanged (size + last-modified match)",
    "retained_last_good": false,
    "status": "ok"
   },
   "offer_curves": {
-   "asof_month": "2026-10",
+   "asof_month": "2026-11",
    "attempted_months": 3,
    "error": null,
-   "months_with_data": 2,
+   "months_with_data": 3,
    "note": null,
    "retained_last_good": false,
    "status": "ok"

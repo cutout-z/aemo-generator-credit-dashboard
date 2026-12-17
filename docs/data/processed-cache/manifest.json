@@ -7,28 +7,28 @@
     },
     {
       "name": "daily_aggregates.feather",
-      "sha256": "e6e536c1910cd41d9dfcee3b0d1d84cde41d417b9a6fcbef498332dd99c90f2e",
-      "size_bytes": 2709458
+      "sha256": "173eae5207fded373ed904c2bdabaab5bd7c8b7155ec5b719a49f74b0de1e036",
+      "size_bytes": 2723114
     },
     {
       "name": "fcas_aggregates.feather",
-      "sha256": "1fe8a97469526037807fee66a9df9cc2b8abae3e2eb4b68907073b60d989568a",
-      "size_bytes": 18954
+      "sha256": "83effb5a9eef45c98389ce91a3cb169c2739fb1accf090379c3ab26f7d060638",
+      "size_bytes": 19154
     },
     {
       "name": "fcas_factors.feather",
-      "sha256": "74f194520df288cb0f0c934bc9a9f0e20aef9638fb59257a12912ffa9a8f035d",
-      "size_bytes": 237114
+      "sha256": "d8527618178c0802d3e97183eacdd8cd4c71f709a03ac50fd2a8d572bed74624",
+      "size_bytes": 239010
     },
     {
       "name": "generators.feather",
-      "sha256": "49c1276c30b06fd18e94cc87d6a18ffc503fbca382ef142f1086035c35957c4e",
-      "size_bytes": 40002
+      "sha256": "64053e9b29a1058ed398e172c551555920156e98d847d4d8518d0ec9c4e5f7dc",
+      "size_bytes": 42826
     },
     {
       "name": "market_factors_daily.feather",
-      "sha256": "c46a67909737d7a073dcaf404999f9e9521038d3d0776a436f0a9d95dd8ab4ac",
-      "size_bytes": 407434
+      "sha256": "8a71c49e2c3b4f63148e1f940ea4443bca63e85051a0e02c8b1cee555bb3a259",
+      "size_bytes": 421506
     },
     {
       "name": "mlf_tracker_summary.csv",
@@ -37,18 +37,18 @@
     },
     {
       "name": "monthly_aggregates.feather",
-      "sha256": "f125bbab37fa72af205b3379721d0cbe3baf14bef663e911f96b60b98fbf054e",
-      "size_bytes": 4707490
+      "sha256": "a049f02078cfa135cb1a3d0423be9c830b2b4bb230b4b6a398ac8349015a7d12",
+      "size_bytes": 4792770
     },
     {
       "name": "offer_curves.feather",
-      "sha256": "05daa19d23fff92540c570d3a01fdaa23c50a2d84fdad454a6c1282ac80d00df",
-      "size_bytes": 1860514
+      "sha256": "ec274664cc019d2187aeab1c79acc744af3d5132003659cfc9fb376d67c4d2ea",
+      "size_bytes": 1947066
     },
     {
       "name": "offer_factors.feather",
-      "sha256": "047ac0c04e43a7ef0653d1e9a85cd984b2745d2df6ecd744a5d40ad5e16fc999",
-      "size_bytes": 300034
+      "sha256": "da4e54b86e9572072a41781fd42ac283b3c6c1344eaba253a8794a70947aac02",
+      "size_bytes": 308330
     }
   ],
   "note": "Compact processed project history. Raw AEMO/NEMOSIS cache is intentionally excluded.",
