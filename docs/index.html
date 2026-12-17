@@ -596,7 +596,7 @@
                     <h3>Binding Network Constraints</h3><button type="button" class="info-btn" aria-label="Methodology"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg></button>
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
-                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT.
+                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT. On a single-unit page, a line above the table names each upper limit on the unit's own output (read strictly from its published ID and description) with the months it bound and the hours in each.
                         <div class="tooltip-caveat">~20% of generators lack connection point data. Constraint mapping is approximate.</div>
                     </div>
                 </div>
@@ -2016,6 +2016,105 @@ function constraintLagMonth(asof, data) {
     return idx(gm[gm.length - 1]) - idx(asof) > 2 ? asof : '';
 }
 
+// A dated cap on a unit page: when a constraint row is an upper limit on this unit's own
+// output, name the months it bound, with the hours in each. A row qualifies only by a
+// strict reading of its published ID and description; anything less certain shows nothing.
+function unitCapLimit(data, siblings, id, desc) {
+    const duid = String(data.duid || '').toUpperCase();
+    const I = String(id || '').toUpperCase();
+    const d = String(desc || '').replace(/\s+/g, ' ').trim();
+    if (!duid || !d) return null;
+    // Conditional, lower, charge-side or outage-dependent wording: say nothing.
+    if (/\b(if|when|unless|swamp\w*|depend\w*|during|outage|trip\w*|contingen\w*|minimum|charg\w*|load|and)\b|%|>=|\bOut\s*=/i.test(d)) return null;
+    // A sum of units ("1 + 2 + 3", "WF + Port Lincoln GT3"); a leading "+" is only a sign.
+    if (/\d\s*\+\s*\d|[A-Za-z)]\s*\+\s*[A-Za-z(]/.test(d)) return null;
+    const q = duid.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
+    // On a station with other units, the description must carry this unit's number.
+    const unitNo = (duid.match(/(\d+)$/) || [])[1];
+    const namesThisUnit = (name) => !siblings || (unitNo != null && new RegExp('(^|[^0-9.])0*' + parseInt(unitNo, 10) + '($|[^0-9.])').test(name));
+    let m, t;
+    // Commissioning hold point on generation: C_<region>_<DUID>_<MW>[_G]
+    if ((m = I.match(new RegExp('^C_[A-Z]_' + q + '_(\\d{3})(_G)?$')))) {
+        t = d.match(/^Commissioning \/ hold point constraint for (.+?) of \+?(\d+(?:\.\d+)?) ?MW(?: ?- ?[A-Z0-9 ,]+)?$/i);
+        if (!t || !namesThisUnit(t[1])) return null;
+        const mw = parseFloat(t[2]);
+        return Math.abs(mw - parseInt(m[1], 10)) < 1 ? mw : null;
+    }
+    // Commissioning limit of zero: C_<region>_<DUID>_ZERO
+    if (new RegExp('^C_[A-Z]_' + q + '_ZERO$').test(I)) {
+        t = d.match(/^Commissioning constraint for (.+?) of zero MW$/i);
+        return t && namesThisUnit(t[1]) ? 0 : null;
+    }
+    // Upper limit of zero: <region>_<DUID>_ZERO or _LE_ZERO
+    if (new RegExp('^[A-Z]_' + q + '_(LE_)?ZERO$').test(I)) {
+        t = d.match(/^(.+?) (?:upper limit of 0 MW|Energy limit <= 0 MW)$/i);
+        return t && namesThisUnit(t[1]) ? 0 : null;
+    }
+    // The unit's own energy upper limit: #<DUID>_E[n], "<code>.ENERGY * 1 <= X (Wt = n)"
+    if (new RegExp('^#' + q + '_E\\d*$').test(I)) {
+        t = d.match(/^[A-Z0-9]+\.ENERGY \* 1 <= (\d+(?:\.\d+)?) \(Wt = \d+\)$/);
+        return t ? parseFloat(t[1]) : null;
+    }
+    return null;
+}
+
+function unitCapRows(data, index) {
+    const c = data && data.constraints;
+    const tc = c && c.top_constraints;
+    if (!data || data.type || !data.duid || !Array.isArray(tc)) return [];
+    if (Array.isArray(data.duids) && data.duids.length > 1) return [];
+    const cap = Number(data.capacity_mw);
+    if (!(cap > 0)) return [];
+    const hm = (c.heatmap) || {};
+    const months = Array.isArray(hm.months) ? hm.months : [];
+    const station = data.station_name;
+    // Without the index, assume other units share the station (the stricter reading).
+    const siblings = !Array.isArray(index) || !index.length ||
+        index.some(g => g && !g.type && g.duid && g.duid !== data.duid && station && g.station_name === station);
+    const out = [];
+    for (const row of tc) {
+        const mw = unitCapLimit(data, siblings, row.id, row.description);
+        if (mw == null || !(mw < cap)) continue;
+        // One ID with several limits: its months cannot be split between them.
+        if (tc.filter(r => r.id === row.id).length !== 1) continue;
+        const hrs = hm.constraints && hm.constraints[row.id];
+        if (!Array.isArray(hrs) || hrs.length !== months.length) continue;
+        const sum = hrs.reduce((a, v) => a + (Number(v) || 0), 0);
+        if (Math.abs(sum - Number(row.total_hours)) > 0.05 * (months.length + 1)) continue;
+        const bound = months.map((mo, i) => ({ month: mo, hours: Number(hrs[i]) || 0 })).filter(x => x.hours > 0);
+        if (bound.length) out.push({ id: row.id, mw, months: bound });
+    }
+    return out;
+}
+
+function unitCapMonths(cap) {
+    const ms = cap.months;
+    if (ms.length > 3) {
+        const total = ms.reduce((a, m) => a + m.hours, 0);
+        return 'in ' + ms.length + ' months between ' + fmtMonthLong(ms[0].month) + ' and ' +
+            fmtMonthLong(ms[ms.length - 1].month) + ' (' + total.toFixed(1) + ' h bound across them)';
+    }
+    const parts = ms.map(m => fmtMonthLong(m.month) + ' (' + m.hours.toFixed(1) + ' h bound)');
+    return 'in ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]);
+}
+
+// The line itself: each cap with only the months it bound, the page's capacity word
+// (registered, or corrected for a unit this dashboard corrects) and the source IDs.
+function unitCapHTML(data, index) {
+    const caps = unitCapRows(data, index)
+        .sort((a, b) => a.months[0].month.localeCompare(b.months[0].month) || a.mw - b.mw);
+    if (!caps.length) return '';
+    const basis = (data.capacity_override ? 'corrected' : 'registered');
+    const text = caps.length > 3
+        ? 'Capped by ' + caps.length + ' of its own upper limits, each below its ' + data.capacity_mw + ' MW ' + basis + '; the table lists each.'
+        : 'Capped ' + caps.map(c => 'at ' + c.mw + ' MW ' + unitCapMonths(c)).join('; ') +
+          ', against ' + data.capacity_mw + ' MW ' + basis + '. Source' + (caps.length > 1 ? 's' : '') + ': ' +
+          caps.map(c => c.id).join(', ') + '.';
+    const title = 'Hours bound by month: ' + caps.map(c => c.id + ' ' +
+        c.months.map(m => fmtMonthLong(m.month) + ' ' + m.hours.toFixed(1) + ' h').join(', ')).join('; ');
+    return '<span class="align-middle" data-unit-cap title="' + esc(title) + '">' + esc(text) + '</span>';
+}
+
 // The page's capacity is the Registration List's registered capacity (Reg Cap), the
 // basis of capacity factor. AEMO's Generation Information register gives its own
 // capacity per unit, and for many batteries and solar farms the two differ: the
@@ -2992,14 +3091,15 @@ function renderCharts(data) {
         // constraintMemberDuids above) — never an empty-string substring match.
         const referencesOwnUnit = (id) => constraintReferencesOwnUnit(data, id);
 
-        // The box above the table holds only the data-lag pill, shown when constraint data trails generation.
+        // The box above the table holds the data-lag pill, shown when constraint data trails
+        // generation, and on a unit page the dated line naming the months its own cap bound.
         const summaryBox = document.getElementById('constraintSummaryBox');
         if (summaryBox) {
             const lagMonth = constraintLagMonth(constraintsAsof, data);
-            const html = lagMonth
+            const html = (lagMonth
                 ? '<span class="pill pill-warn mr-1.5 align-middle" data-constraints-lag><span class="badge-dot"></span>' +
                     'Constraint data through ' + fmtMonthLong(lagMonth) + '</span>'
-                : '';
+                : '') + unitCapHTML(data, generators);
             summaryBox.innerHTML = html;
             summaryBox.style.display = html ? 'block' : 'none';
         }
