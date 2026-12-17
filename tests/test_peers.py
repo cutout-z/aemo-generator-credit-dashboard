@@ -166,6 +166,19 @@ def test_peer_group_needs_a_known_kind_of_plant(fuel, gen_info, group):
     assert peer_group(doc) == group
 
 
+def test_unit_files_carry_gen_info_technology_detail():
+    # The split of gas and hydro needs Gen Info's Technology Detail on each unit file.
+    from src.geninfo import attach_geninfo_doc
+
+    doc = {}
+    rows = pd.DataFrame([{"duid": "BDL01", "unit_id": "100501", "technology": "Gas Turbine",
+                          "technology_detail": "OCGT", "commitment_status": "In Service", "capacity_mw": 47.0}])
+    attach_geninfo_doc(doc, rows)
+    assert doc["gen_info"]["units"][0]["technology_detail"] == "OCGT"
+    doc["fuel_category"] = "Fossil"
+    assert peer_group(doc) == "open-cycle gas"
+
+
 def test_two_technologies_on_one_duid_have_no_group():
     doc = _doc("X", fuel="Fossil")
     doc["gen_info"] = {"units": _gen_info("Gas Turbine", "CCGT")["units"] + _gen_info("Gas Turbine", "Steam Turbine")["units"]}
