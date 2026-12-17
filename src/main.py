@@ -28,7 +28,6 @@ from .download_scada import fetch_dispatchload_month, fetch_scada_month, heal_di
 from .fetch_mlf import fetch_mlf_data
 from .audit_cf import audit_capacity_factors, log_audit_results
 from .generate_json import generate_all
-from .peers import ARTIFACT_FILENAME as PEERS_FILENAME
 from .lineage import merge_lineage_daily, merge_lineage_monthly, with_predecessor_units
 from .processed_cache import publish_processed_cache, restore_processed_cache
 from .market_factors import (
@@ -1529,6 +1528,7 @@ def main():
     monthly_agg = merge_lineage_monthly(all_monthly, generators) if not all_monthly.empty else None
     daily_agg = merge_lineage_daily(all_daily, generators) if not all_daily.empty else None
     constraint_agg = all_constraints if not all_constraints.empty else None
+    output_report: dict = {}
     count = generate_all(generators, monthly_agg, mlf_history,
                          draft_mlfs=draft_mlfs, draft_fy_label=draft_fy_label,
                          fcas_data=fcas_by_region_month if fcas_by_region_month else None,
@@ -1539,7 +1539,8 @@ def main():
                          offer_curves=offer_curves if offer_curves is not None and not offer_curves.empty else None,
                          gen_info=gen_info_rows if not gen_info_rows.empty else None,
                          gen_info_events=gen_info_events or None,
-                         factor_source_status=_factor_source_status_map(factor_lanes))
+                         factor_source_status=_factor_source_status_map(factor_lanes),
+                         report=output_report)
     publish_market_json(
         market_factors, market_quarterly, str(docs_data_dir),
         qed_benchmarks=QED_NEM_SPREAD_AUD_MWH,
@@ -1604,8 +1605,9 @@ def main():
         outputs={
             "generator_files": int(count),
             "processed_cache_snapshot": not args.no_processed_cache_snapshot,
-            # The page asks for peers.json only when this says a run has written it.
-            "peers_file": (docs_data_dir / PEERS_FILENAME).exists(),
+            # The page asks for peers.json only when this run wrote (or kept identical) its ranks;
+            # a file an earlier run left behind is not this run's.
+            "peers_file": bool(output_report.get("peers_file")),
         },
         started_utc=_run_started_utc,
     )

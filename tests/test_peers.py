@@ -8,13 +8,24 @@ now ranks each unit among units of the same fuel in its region (NEM-wide below
 page shows the rank, the change on the same months a year earlier, and the
 peers' median as the chart's line, and shows none of it while peers.json is
 unpublished.
+
+The review of that change (credit-20261217-50 review): "Fossil" put coal units
+among gas peakers (LYA2, 2nd lowest of 10 VIC coal units, read 73rd
+percentile), so groups are now AEMO Gen Info technology (split by detail);
+commissioning units were ranked and pulled their peers down (GOESF1, GESF1)
+and read as growth (GPWFEST3 +253%, BDL01 +815% on a 0.2% base); the
+generation rank only measured size; peers_file trusted a file's existence; a
+failed fetch was remembered for the session and held the charts back.
 """
+
+import logging
 
 import json
 
 import pandas as pd
+import pytest
 
-from src.peers import MIN_PEERS, build_peers, write_peers
+from src.peers import MIN_PEERS, RAMP_MONTHS, build_peers, peer_group, write_peers
 from tests.page_js import PAGE, run
 
 MONTHS = [f"2025-{m:02d}" for m in range(1, 13)] + [f"2026-{m:02d}" for m in range(1, 13)]
@@ -33,8 +44,18 @@ def _doc(duid, region="VIC1", fuel="Solar", cf=0.2, cap=100.0, months=MONTHS, ml
     return doc
 
 
-def _fleet(n, region="VIC1", fuel="Solar", start=0.10):
-    return [_doc(f"{region}_{fuel}_{i}", region, fuel, cf=round(start + 0.01 * i, 3)) for i in range(n)]
+def _fleet(n, region="VIC1", fuel="Solar", start=0.10, step=0.01, tech=None, detail=None, prefix=None, **extra):
+    docs = [_doc(f"{prefix or region + '_' + fuel}_{i}", region, fuel, cf=round(start + step * i, 3), **extra)
+            for i in range(n)]
+    if tech:
+        for d in docs:
+            d["gen_info"] = _gen_info(tech, detail)
+    return docs
+
+
+def _gen_info(tech, detail=None, status="In Service", cap=100.0):
+    return {"units": [{"technology": tech, "technology_detail": detail, "commitment_status": status,
+                       "capacity_mw": cap}]}
 
 
 def test_unit_is_ranked_among_its_region_and_fuel():
@@ -42,8 +63,8 @@ def test_unit_is_ranked_among_its_region_and_fuel():
     p = build_peers(docs)
     assert p["window"] == {"start": "2026-01", "end": "2026-12", "months": 12}
     u = p["units"]["VIC1_Solar_7"]           # highest CF of 8 solar units
-    assert (u["scope"], u["fuel"], u["n"]) == ("VIC1", "Solar", 7)
-    assert u["pct"]["capacity_factor"] == 100 and u["pct"]["generation"] == 100
+    assert (u["scope"], u["fuel"], u["group"], u["n"]) == ("VIC1", "Solar", "solar", 7)
+    assert u["pct"]["capacity_factor"] == 100
     assert u["median_cf"] == 0.13            # median of the other seven (0.10 to 0.16)
     assert p["units"]["VIC1_Solar_0"]["pct"]["capacity_factor"] == 0
     assert p["units"]["VIC1_Solar_3"]["pct"]["capacity_factor"] == 43   # 3 of 7 below
@@ -101,6 +122,110 @@ def test_stations_are_not_ranked_or_peers():
     assert "station_X" not in p["units"] and p["units"]["VIC1_Solar_0"]["n"] == 5
 
 
+def test_coal_is_ranked_among_coal_not_among_gas_peakers():
+    # VIC1 as published: 10 coal units at 50% to 77% CF, 8 open-cycle gas units at about 1%.
+    coal = _fleet(10, fuel="Fossil", start=0.50, step=0.03, tech="Coal", prefix="COAL")
+    gas = _fleet(8, fuel="Fossil", start=0.005, step=0.001, tech="Gas Turbine", detail="OCGT", prefix="OCGT")
+    p = build_peers(coal + gas)["units"]
+    lya2 = p["COAL_1"]                                            # 2nd lowest coal unit
+    assert (lya2["group"], lya2["n"]) == ("coal", 9)
+    assert lya2["pct"]["capacity_factor"] == 11                   # 1 of 9 below, not 9 of 17
+    assert lya2["median_cf"] == 0.65                              # the coal median, not 0.3%
+    assert p["OCGT_0"]["group"] == "open-cycle gas" and p["OCGT_0"]["n"] == 7
+
+
+def test_gas_and_hydro_split_by_gen_info_detail():
+    ocgt = _fleet(6, fuel="Fossil", start=0.02, tech="Gas Turbine", detail="OCGT", prefix="OC")
+    ccgt = _fleet(6, fuel="Fossil", start=0.40, tech="Gas Turbine", detail="CCGT", prefix="CC")
+    dam = _fleet(6, region="TAS1", fuel="Hydro", start=0.40, tech="Hydro", detail="Dam", prefix="DAM")
+    pumped = _fleet(6, region="TAS1", fuel="Hydro", start=0.10, tech="Hydro", detail="Pumped Hydro", prefix="PH")
+    p = build_peers(ocgt + ccgt + dam + pumped)["units"]
+    assert {(p[k]["group"], p[k]["n"]) for k in ("OC_0", "CC_0", "DAM_0", "PH_0")} == {
+        ("open-cycle gas", 5), ("combined-cycle gas", 5), ("dam hydro", 5), ("pumped hydro", 5)}
+    assert p["CC_0"]["median_cf"] == 0.43 and p["OC_0"]["median_cf"] == 0.05
+
+
+@pytest.mark.parametrize("fuel, gen_info, group", [
+    ("Fossil", _gen_info("Coal", "Brown Coal"), "coal"),
+    ("Fossil", _gen_info("Gas Turbine"), None),                  # gas before the detail is published
+    ("Hydro", _gen_info("Hydro"), None),                          # hydro likewise
+    ("Fossil", _gen_info("Gas Turbine", "Other"), None),          # Gen Info's own "Other"
+    ("Fossil", _gen_info("Other", "Other"), None),                # waste coal mine gas
+    ("Other Renewable", _gen_info("Gas Turbine", "OCGT"), None),  # landfill gas listed as a gas turbine
+    ("Fossil", None, None),                                       # no Gen Info: Fossil names no one plant type
+    ("Hydro", None, None),
+    ("Other Renewable", None, None),
+    ("Solar", None, "solar"),                                     # these fuels name one
+    ("Battery", None, "battery"),
+    ("Solar", _gen_info("Wind"), None),                           # Gen Info and the Registration List disagree
+])
+def test_peer_group_needs_a_known_kind_of_plant(fuel, gen_info, group):
+    doc = _doc("X", fuel=fuel)
+    if gen_info:
+        doc["gen_info"] = gen_info
+    assert peer_group(doc) == group
+
+
+def test_two_technologies_on_one_duid_have_no_group():
+    doc = _doc("X", fuel="Fossil")
+    doc["gen_info"] = {"units": _gen_info("Gas Turbine", "CCGT")["units"] + _gen_info("Gas Turbine", "Steam Turbine")["units"]}
+    assert peer_group(doc) is None
+
+
+def test_a_unit_of_unknown_type_is_not_ranked_and_is_nobody_s_peer():
+    docs = _fleet(6, fuel="Fossil", tech="Coal")
+    docs.append(_doc("GT", fuel="Fossil", cf=0.01, gen_info=_gen_info("Gas Turbine")))
+    p = build_peers(docs)
+    assert "GT" not in p["units"] and p["units"]["VIC1_Fossil_0"]["n"] == 5
+    assert p["left_out"] == {"unknown_type": 1}
+
+
+def test_commissioning_units_are_not_ranked_and_are_nobody_s_peer():
+    docs = _fleet(6)
+    # All 12 window months published, but first output 6 months before the window (GPWFEST3-like).
+    late = _doc("LATE", cf=0.02, months=MONTHS)
+    late["monthly"]["generation_mwh"][:6] = [0.0] * 6
+    # A year of output before the window, but Gen Info still lists it In Commissioning (MCINTYR1).
+    docs += [late, _doc("COMM", cf=0.02, gen_info=_gen_info("Solar PV", "Single Axis Tracking", "In Commissioning"))]
+    # Output from exactly RAMP_MONTHS before the window: settled.
+    docs.append(_doc("EDGE", cf=0.5, gen_info=_gen_info("Solar PV", status="Announced Withdrawal")))
+    p = build_peers(docs)
+    assert RAMP_MONTHS == 12
+    assert "LATE" not in p["units"] and "COMM" not in p["units"]
+    assert p["units"]["EDGE"]["n"] == 6
+    u = p["units"]["VIC1_Solar_0"]                               # peers 0.11 to 0.15 and EDGE's 0.5:
+    assert (u["n"], u["median_cf"]) == (6, 0.135)                 # the ramping units' 2% pulls nothing down
+    assert p["left_out"] == {"ramp_up": 2}
+
+
+def test_generation_is_not_ranked():
+    # Within a group, total generation ranked size: a big unit was "Highest" at any capacity factor.
+    p = build_peers(_fleet(8))
+    assert all(set(u["pct"]) == {"revenue_per_mw", "capacity_factor", "mlf"} for u in p["units"].values())
+
+
+def test_capacity_ratio_is_published_only_on_a_20_percent_gap():
+    docs = _fleet(6, tech="Solar PV")
+    docs[0]["gen_info"]["units"][0]["capacity_mw"] = 50.0         # registered 100 MW: 2.00x
+    docs[1]["gen_info"]["units"][0]["capacity_mw"] = 84.0         # 1.19x: under the gap
+    docs[2]["gen_info"]["units"][0]["capacity_mw"] = 125.0        # 0.80x: Gen Info larger
+    u = build_peers(docs)["units"]
+    assert u[docs[0]["duid"]]["capacity_ratio"] == 2.0
+    assert "capacity_ratio" not in u[docs[1]["duid"]]
+    assert u[docs[2]["duid"]]["capacity_ratio"] == 0.8
+
+
+def test_write_peers_logs_unreadable_unit_files(tmp_path, caplog):
+    gen = tmp_path / "generators"
+    gen.mkdir()
+    for d in _fleet(6):
+        (gen / f"{d['duid']}.json").write_text(json.dumps(d))
+    (gen / "BROKEN.json").write_text("{not json")
+    with caplog.at_level(logging.WARNING, logger="src.peers"):
+        assert write_peers(gen, tmp_path) == tmp_path / "peers.json"
+    assert any("BROKEN.json" in r.getMessage() for r in caplog.records)
+
+
 def test_generate_all_writes_peers_json(tmp_path):
     from src.generate_json import generate_all
 
@@ -110,11 +235,13 @@ def test_generate_all_writes_peers_json(tmp_path):
         "FUEL_CATEGORY": ["Solar"] * 6, "CAPACITY_MW": [100.0] * 6,
         "TECHNOLOGY": ["Solar"] * 6, "CONNECTION_POINT": [f"CP{i}" for i in range(6)],
     })
-    rows = [(d, m, 1000.0 * (i + 1), 0.01 * (i + 1)) for i, d in enumerate(duids) for m in MONTHS[-12:]]
+    rows = [(d, m, 1000.0 * (i + 1), 0.01 * (i + 1)) for i, d in enumerate(duids) for m in MONTHS]
     monthly = pd.DataFrame(rows, columns=["duid", "month", "generation_mwh", "capacity_factor"])
     monthly["revenue_aud"] = monthly["generation_mwh"] * 50.0
     out = tmp_path / "generators"
-    generate_all(generators, monthly_aggregates=monthly, output_dir=str(out))
+    report = {}
+    generate_all(generators, monthly_aggregates=monthly, output_dir=str(out), report=report)
+    assert report == {"peers_file": True}
     p = json.loads((tmp_path / "peers.json").read_text())
     assert p["units"]["S5"]["pct"]["capacity_factor"] == 100
     assert p["units"]["S0"]["scope"] == "QLD1" and p["units"]["S0"]["n"] == 5
@@ -123,6 +250,13 @@ def test_generate_all_writes_peers_json(tmp_path):
     before = (tmp_path / "peers.json").read_text()
     generate_all(generators, output_dir=str(out))
     assert (tmp_path / "peers.json").read_text() == before
+
+    # A run that ranks nobody leaves the old file, and reports that this run's ranks are not in it.
+    report = {}
+    generate_all(generators, monthly_aggregates=monthly[monthly["month"] == MONTHS[-1]],
+                 output_dir=str(out), report=report)
+    assert (tmp_path / "peers.json").read_text() == before
+    assert report == {"peers_file": False}
 
 
 def test_write_peers_without_rankable_units_writes_nothing(tmp_path):
@@ -135,40 +269,63 @@ def test_write_peers_without_rankable_units_writes_nothing(tmp_path):
 
 # ---- the page ---------------------------------------------------------------------------------
 
-FUNCS = ["fmtMonthLong", "peerFor", "ordinal", "peerRankText", "monthShift", "yoyContext", "signed", "kpiContextHTML"]
+FUNCS = ["fmtMonthLong", "peerFor", "ordinal", "peerGroupName", "peerRankText", "genInfoCommissioning", "monthShift",
+         "yoyContext", "signed", "kpiContextHTML"]
 PRELUDE = ("const esc = v => String(v == null ? '' : v); const KPI_WINDOW = 12; "
            "const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];")
 PEERS = {"window": {"start": "2026-01", "end": "2026-12", "months": 12}, "mlf_fy": "FY26-27", "min_peers": 5,
-         "units": {"U1": {"fuel": "Solar", "scope": "VIC1", "n": 17, "median_cf": 0.1582,
-                          "pct": {"generation": 41, "revenue_per_mw": 0, "capacity_factor": 41, "mlf": 15}, "n_mlf": 17},
-                   "U2": {"fuel": "Battery", "scope": "NEM", "n": 30, "median_cf": 0.05,
-                          "pct": {"generation": 100, "revenue_per_mw": 52, "capacity_factor": 61}}}}
+         "units": {"U1": {"fuel": "Solar", "group": "solar", "scope": "VIC1", "n": 17, "median_cf": 0.1582,
+                          "pct": {"revenue_per_mw": 0, "capacity_factor": 41, "mlf": 15}, "n_mlf": 17},
+                   "U2": {"fuel": "Battery", "group": "battery", "scope": "NEM", "n": 30, "median_cf": 0.05,
+                          "pct": {"revenue_per_mw": 52, "capacity_factor": 61}},
+                   "LYA2": {"fuel": "Fossil", "group": "coal", "scope": "VIC1", "n": 9, "median_cf": 0.65,
+                            "pct": {"revenue_per_mw": 22, "capacity_factor": 11}},
+                   "BIG": {"fuel": "Battery", "group": "battery", "scope": "NSW1", "n": 7, "median_cf": 0.05,
+                           "capacity_ratio": 2.82, "pct": {"revenue_per_mw": 0, "capacity_factor": 0}}}}
 
 
 def _ctx(doc, peers=PEERS):
     return run(FUNCS, f"kpiContextHTML({json.dumps(doc)}, {json.dumps(peers)})", PRELUDE)
 
 
+# Three years: the earlier compared year (2025) needs a year of output before it.
+PAGE_MONTHS = [f"2024-{m:02d}" for m in range(1, 13)] + MONTHS
+
+
 def _page_doc(duid="U1", **kw):
-    d = _doc(duid, **kw)
-    d["monthly"]["generation_mwh"] = [100.0] * 12 + [110.0] * 12
-    d["monthly"]["capacity_factor"] = [0.20] * 12 + [0.22] * 12
+    d = _doc(duid, months=PAGE_MONTHS, **kw)
+    d["monthly"]["generation_mwh"] = [100.0] * 24 + [110.0] * 12
+    d["monthly"]["capacity_factor"] = [0.20] * 24 + [0.22] * 12
     return d
 
 
 def test_ranks_and_basis_under_each_kpi():
     c = _ctx(_page_doc())
-    assert "41st percentile · 17 VIC1 solar peers" in c["kpiGen"]
+    assert "data-peer" not in c["kpiGen"]                          # generation is not ranked
     assert "Per MW: Lowest · 17 VIC1 solar peers" in c["kpiRev"]
-    assert "41st percentile" in c["kpiCF"] and "15th percentile · 17 VIC1" in c["kpiMLF"]
-    assert "Jan 2026 – Dec 2026" in c["foot"] and "its region" in c["foot"] and "per registered MW" in c["foot"]
+    assert "41st percentile · 17 VIC1 solar peers" in c["kpiCF"] and "15th percentile · 17 VIC1" in c["kpiMLF"]
+    assert "Jan 2026 – Dec 2026" in c["foot"] and "among VIC1 solar units" in c["foot"]
+    assert "per registered MW" in c["foot"] and "Generation is not ranked" in c["foot"]
+
+
+def test_the_page_names_the_real_group():
+    c = _ctx(_page_doc("LYA2", fuel="Fossil"))
+    assert "11th percentile · 9 VIC1 coal peers" in c["kpiCF"]
+    assert "among VIC1 coal units" in c["foot"] and "fossil" not in c["foot"].lower()
 
 
 def test_nem_fallback_is_named():
     c = _ctx(_page_doc("U2", fuel="Battery"))
-    assert "Highest · 30 NEM-wide battery peers" in c["kpiGen"]
-    assert "the NEM (its region has fewer than 5 others)" in c["foot"]
+    assert "61st percentile · 30 NEM-wide battery peers" in c["kpiCF"]
+    assert "among the NEM’s battery units (its region has fewer than 5 others)" in c["foot"]
     assert "data-peer" not in c["kpiMLF"]                          # no MLF rank published
+
+
+def test_per_mw_and_cf_ranks_carry_the_capacity_caveat():
+    c = _ctx(_page_doc("BIG", fuel="Battery"))
+    caveat = "Registered 2.82× Gen Info capacity: ranked on registered MW"
+    assert caveat in c["kpiRev"] and caveat in c["kpiCF"]
+    assert "data-peer-caveat" not in _ctx(_page_doc())["kpiCF"]
 
 
 def test_change_on_the_same_months_last_year():
@@ -195,26 +352,48 @@ def test_a_unit_whose_window_is_not_the_peers_window_is_not_ranked():
 
 def test_a_part_year_is_not_compared():
     d = _page_doc()
-    d["monthly"]["generation_mwh"][3] = None                       # a month of last year missing
+    d["monthly"]["generation_mwh"][15] = None                      # a month of last year missing
     y = run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE)
     assert "generation" not in y and y["capacity_factor"] is not None
-    d["monthly"] = {k: v[2:] for k, v in d["monthly"].items()}     # 22 months: no full prior year
+    d["monthly"] = {k: v[14:] for k, v in d["monthly"].items()}    # 22 months: no full prior year
     assert run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE) is None
+
+
+def test_no_change_while_either_year_is_commissioning():
+    d = _page_doc()
+    d["monthly"]["generation_mwh"][:6] = [0.0] * 6                 # first output 2024-07: the earlier
+    assert run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE) is None        # year is months 7 to 18
+    d["monthly"]["generation_mwh"][:6] = [100.0] * 6               # first output 2024-01: settled
+    assert round(run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE)["generation"], 4) == 0.1
+    d["monthly"] = {k: v[12:] for k, v in d["monthly"].items()}    # GPWFEST3: output starts in the earlier year
+    assert run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE) is None
+    comm = _page_doc(gen_info=_gen_info("Wind", status="In Commissioning"))       # MCINTYR1
+    assert run(FUNCS, f"yoyContext({json.dumps(comm)})", PRELUDE) is None
+
+
+def test_no_percent_change_on_a_negligible_base():
+    d = _page_doc(fuel="Fossil")
+    d["monthly"]["capacity_factor"] = [0.002] * 24 + [0.016] * 12  # BDL01: 0.2% a year earlier
+    y = run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE)
+    assert "generation" not in y and "revenue" not in y
+    assert round(y["capacity_factor"], 4) == 0.014                 # the point change still shows
+    d["monthly"]["capacity_factor"] = [0.011] * 24 + [0.016] * 12  # 1.1%: compared
+    assert run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE)["generation"] > 0
 
 
 def test_revenue_change_uses_one_basis_for_both_years():
     d = _page_doc()
-    d["monthly"]["revenue_aud"] = [100.0] * 12 + [100.0] * 12
-    d["monthly"]["revenue_loss_adjusted_aud"] = [None] * 12 + [200.0] * 12   # DLF only this year
+    d["monthly"]["revenue_aud"] = [100.0] * 36
+    d["monthly"]["revenue_loss_adjusted_aud"] = [None] * 24 + [200.0] * 12   # DLF only this year
     y = run(FUNCS, f"yoyContext({json.dumps(d)})", PRELUDE)
     assert y["revenue"] == 0                                       # MLF-only both years, not +100%
 
 
 def test_stations_compare_only_with_the_same_members_and_portfolios_not_at_all():
     st = _page_doc("station_X", type="station")
-    st["monthly"]["capacity_basis_mw"] = [100.0] * 24
+    st["monthly"]["capacity_basis_mw"] = [100.0] * 36
     assert run(FUNCS, f"yoyContext({json.dumps(st)})", PRELUDE)["generation"] > 0
-    st["monthly"]["capacity_basis_mw"][2] = 60.0                   # a member not yet reporting
+    st["monthly"]["capacity_basis_mw"][14] = 60.0                  # a member not yet reporting
     assert run(FUNCS, f"yoyContext({json.dumps(st)})", PRELUDE) is None
     pf = _page_doc("x", type="portfolio")
     assert run(FUNCS, f"yoyContext({json.dumps(pf)})", PRELUDE) is None
@@ -226,7 +405,16 @@ def test_capacity_factor_line_is_the_peer_median_not_25_percent():
     assert "referenceLine(0.25" not in page
     assert "referenceLine(peer.median_cf, 'Peer median '" in page
     assert "shapes: bench ? [bench.shape] : []" in page
-    assert "await loadPeers();" in page
+
+
+def test_the_unit_is_drawn_without_waiting_for_peers():
+    # Ranks are extras: the charts and KPIs are drawn first, the ranks added when the file arrives.
+    page = PAGE.read_text()
+    assert "await loadPeers()" not in page
+    start = page.index("const data = await resp.json();")
+    handler = page[start:page.index("document.getElementById('downloadButtons')", start)]
+    assert handler.index("renderCharts(data);") < handler.index("loadPeers().then(")
+    assert "addPeerContext(data)" in handler
 
 
 def _load_peers(manifest):
@@ -238,9 +426,32 @@ def _load_peers(manifest):
     return run(["loadPeers"], "loadPeers().then(d => ({asked, units: d ? Object.keys(d.units) : null}))", stub)
 
 
+@pytest.mark.parametrize("failure", ["network", "http"])
+def test_a_failed_peers_fetch_is_tried_again(failure):
+    # One dropped request must not leave the session without ranks.
+    stub = ("let peersData = null; let peersReady = null; const asked = []; let calls = 0; "
+            "const files = {'data/run_status.json': {outputs: {peers_file: true}}, 'data/peers.json': " + json.dumps(PEERS) + "}; "
+            "const fetch = url => { asked.push(url); calls += 1; "
+            + ("if (calls === 2) return Promise.reject(new TypeError('Failed to fetch')); " if failure == "network" else
+               "if (calls === 2) return Promise.resolve({ok: false, json: () => Promise.resolve(null)}); ") +
+            "return Promise.resolve({ok: true, json: () => Promise.resolve(files[url])}); };")
+    expr = ("loadPeers().then(a => loadPeers().then(b => loadPeers().then(c => "
+            "({first: a, second: b ? Object.keys(b.units).length : null, third: c === b, asked}))))")
+    out = run(["loadPeers"], expr, stub)
+    assert out["first"] is None and out["second"] == 4 and out["third"] is True
+    assert out["asked"] == ["data/run_status.json", "data/peers.json"] * 2       # third call: cached
+
+
 def test_peers_file_is_fetched_only_once_a_run_says_it_was_written():
     unpublished = _load_peers({"outputs": {"generator_files": 581}})
     assert unpublished == {"asked": ["data/run_status.json"], "units": None}
     published = _load_peers({"outputs": {"generator_files": 581, "peers_file": True}})
-    assert published == {"asked": ["data/run_status.json", "data/peers.json"], "units": ["U1", "U2"]}
+    assert published == {"asked": ["data/run_status.json", "data/peers.json"], "units": list(PEERS["units"])}
     assert _load_peers(None) == {"asked": ["data/run_status.json"], "units": None}
+
+
+def test_an_unpublished_peers_file_is_remembered_not_retried():
+    stub = ("let peersData = null; let peersReady = null; const asked = []; "
+            "const fetch = url => { asked.push(url); "
+            "return Promise.resolve({ok: true, json: () => Promise.resolve({outputs: {peers_file: false}})}); };")
+    assert run(["loadPeers"], "loadPeers().then(() => loadPeers()).then(() => asked)", stub) == ["data/run_status.json"]

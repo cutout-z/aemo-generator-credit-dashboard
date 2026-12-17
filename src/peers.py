@@ -13,15 +13,35 @@ Basis, also written into the file so the page can say it:
   revenue published, and a registered capacity. A unit that started, stopped
   or lost telemetry inside the window is left out, not compared on fewer
   months.
-* Peers: the other counted units of the same fuel in the same region; when
-  there are fewer than MIN_PEERS, the same fuel across the NEM. Fewer than
+* Ramp-up: a unit counts only once its first month of output is at least
+  RAMP_MONTHS before the window starts, and while no Gen Info unit of it is
+  listed as anything but In Service or Announced Withdrawal. A unit still
+  commissioning runs part-loaded, so it would rank low and pull its peers'
+  median down (GOESF1, first output Nov 2025, would have sat in the window).
+* Group: plant of one kind, by AEMO's Generation Information technology,
+  split by its detail where one fuel holds plant that runs differently: coal,
+  open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped and
+  run-of-river hydro, solar, wind, battery. "Fossil" alone put coal units
+  among gas peakers (LYA2, 2nd lowest of 10 VIC coal units by capacity
+  factor, read 73rd percentile, and VIC coal charts drew a 0.3% median). The Gen Info type must agree with the
+  Registration List fuel. Solar, wind and battery units without a Gen Info
+  block fall back to the fuel; anything else of unknown or mixed type (a
+  Gen Info "Other", landfill gas listed as a gas turbine, two technologies
+  on one DUID, gas or hydro before the detail is published) gets no group:
+  no rank, no peer line, and is nobody's peer.
+* Peers: the other counted units of the same group in the same region; when
+  there are fewer than MIN_PEERS, the same group across the NEM. Fewer than
   MIN_PEERS there too: no percentile.
 * Percentile: the share of peers below the unit, ties counted half.
-  Generation is the window total, revenue is per registered MW (the total
-  mostly measures size), capacity factor is the mean of the monthly values
-  (the KPI's definition), MLF is the latest final factor, compared only
-  among units whose latest final is for the same year.
+  Revenue is per registered MW (the total mostly measures size), capacity
+  factor is the mean of the monthly values (the KPI's definition), MLF is
+  the latest final factor, compared only among units whose latest final is
+  for the same year. Generation is not ranked: within a group its rank
+  tracked unit size (rank correlation 0.92 to 0.97 with capacity).
 * median_cf: the peers' median capacity factor, the chart's reference line.
+* capacity_ratio: registered over Gen Info capacity, published only when
+  they differ by 20% or more, because the per-MW and capacity factor ranks
+  divide by the registered figure.
 
 Stations and portfolios get no percentile: their members are already units.
 """
@@ -40,6 +60,26 @@ logger = logging.getLogger(__name__)
 ARTIFACT_FILENAME = "peers.json"
 MIN_PEERS = 5
 WINDOW_MONTHS = 12
+RAMP_MONTHS = 12
+CAPACITY_GAP = 1.2
+SETTLED_STATUSES = frozenset({"In Service", "Announced Withdrawal"})
+
+# Gen Info (Technology Type, Technology Detail) -> (the Registration List fuel it must agree with,
+# the group's name). A None detail matches any detail.
+TECH_GROUPS = {
+    ("Coal", None): ("Fossil", "coal"),
+    ("Gas Turbine", "OCGT"): ("Fossil", "open-cycle gas"),
+    ("Gas Turbine", "CCGT"): ("Fossil", "combined-cycle gas"),
+    ("Gas Turbine", "Steam Turbine"): ("Fossil", "gas steam turbine"),
+    ("Hydro", "Dam"): ("Hydro", "dam hydro"),
+    ("Hydro", "Pumped Hydro"): ("Hydro", "pumped hydro"),
+    ("Hydro", "Run of River"): ("Hydro", "run-of-river hydro"),
+    ("Solar PV", None): ("Solar", "solar"),
+    ("Wind", None): ("Wind", "wind"),
+    ("Battery Storage", None): ("Battery", "battery"),
+}
+# A unit with no Gen Info block: only these fuels name one kind of plant.
+FUEL_GROUPS = {"Solar": "solar", "Wind": "wind", "Battery": "battery"}
 
 
 def _num(v) -> bool:
@@ -54,6 +94,55 @@ def _month_shift(month: str, delta: int) -> str:
 
 def _window(end: str) -> list[str]:
     return [_month_shift(end, k - WINDOW_MONTHS + 1) for k in range(WINDOW_MONTHS)]
+
+
+def _gen_info_units(doc: dict) -> list[dict]:
+    units = (doc.get("gen_info") or {}).get("units") or []
+    return [u for u in units if isinstance(u, dict)]
+
+
+def peer_group(doc: dict) -> str | None:
+    """The unit's peer group name, or None when its kind of plant is unknown or mixed."""
+    fuel = doc.get("fuel_category")
+    units = _gen_info_units(doc)
+    if not units:
+        return FUEL_GROUPS.get(fuel)
+    kinds = {(u.get("technology"), u.get("technology_detail")) for u in units}
+    if len(kinds) != 1:
+        return None
+    tech, detail = kinds.pop()
+    hit = TECH_GROUPS.get((tech, detail)) or TECH_GROUPS.get((tech, None))
+    if hit is None or hit[0] != fuel:
+        return None
+    return hit[1]
+
+
+def first_output_month(doc: dict) -> str | None:
+    m = doc.get("monthly") or {}
+    gen = m.get("generation_mwh") or []
+    for mo, g in zip(m.get("months") or [], gen):
+        if _num(g) and g > 0:
+            return mo
+    return None
+
+
+def ramping(doc: dict, window_start: str) -> bool:
+    """True while the unit is commissioning: output for less than RAMP_MONTHS before the window,
+    or a Gen Info unit listed as anything but In Service or Announced Withdrawal."""
+    first = first_output_month(doc)
+    if first is None or first > _month_shift(window_start, -RAMP_MONTHS):
+        return True
+    return any(u.get("commitment_status") not in SETTLED_STATUSES for u in _gen_info_units(doc))
+
+
+def capacity_ratio(doc: dict) -> float | None:
+    """Registered over Gen Info capacity when they differ by CAPACITY_GAP or more, else None."""
+    reg = doc.get("capacity_mw")
+    gi = sum(u["capacity_mw"] for u in _gen_info_units(doc) if _num(u.get("capacity_mw")))
+    if not _num(reg) or reg <= 0 or gi <= 0:
+        return None
+    ratio = reg / gi
+    return round(ratio, 2) if ratio >= CAPACITY_GAP or ratio <= 1 / CAPACITY_GAP else None
 
 
 def _unit_stats(doc: dict, window: list[str]) -> dict | None:
@@ -78,7 +167,6 @@ def _unit_stats(doc: dict, window: list[str]) -> dict | None:
     if not all(_num(v) for v in gen + cf + rev):
         return None
     stats = {
-        "generation": sum(gen),
         "revenue_per_mw": sum(rev) / cap,
         "capacity_factor": sum(cf) / len(cf),
     }
@@ -108,38 +196,50 @@ def build_peers(docs: list[dict]) -> dict | None:
     window = _window(max(mo for mo, c in ends.items() if c == top))
 
     counted = {}
+    left_out = Counter()
     for d in units:
         s = _unit_stats(d, window)
-        if s is not None:
+        if s is None:
+            left_out["incomplete_window"] += 1
+        elif ramping(d, window[0]):
+            left_out["ramp_up"] += 1
+        elif peer_group(d) is None:
+            left_out["unknown_type"] += 1
+        else:
             counted[d["duid"]] = (d, s)
     fys = Counter(s["mlf_fy"] for _, s in counted.values() if "mlf_fy" in s)
     mlf_fy = max(fys.items(), key=lambda kv: (kv[1], kv[0]))[0] if fys else None
 
     groups: dict[tuple[str, str], list[str]] = {}
     for duid, (d, _) in counted.items():
-        fuel = d.get("fuel_category") or ""
-        groups.setdefault((d.get("region") or "", fuel), []).append(duid)
-        groups.setdefault(("NEM", fuel), []).append(duid)
+        group = peer_group(d)
+        groups.setdefault((d.get("region") or "", group), []).append(duid)
+        groups.setdefault(("NEM", group), []).append(duid)
 
     out_units = {}
     for duid, (d, s) in counted.items():
-        fuel = d.get("fuel_category") or ""
+        group = peer_group(d)
         scope = d.get("region") or ""
-        peers = [p for p in groups.get((scope, fuel), []) if p != duid]
+        peers = [p for p in groups.get((scope, group), []) if p != duid]
         if len(peers) < MIN_PEERS:
             scope = "NEM"
-            peers = [p for p in groups.get((scope, fuel), []) if p != duid]
+            peers = [p for p in groups.get((scope, group), []) if p != duid]
         if len(peers) < MIN_PEERS:
+            left_out["too_few_peers"] += 1
             continue
         ps = [counted[p][1] for p in peers]
         entry = {
-            "fuel": fuel,
+            "fuel": d.get("fuel_category") or "",
+            "group": group,
             "scope": scope,
             "n": len(peers),
             "median_cf": round(median(p["capacity_factor"] for p in ps), 4),
             "pct": {k: _percentile(s[k], [p[k] for p in ps])
-                    for k in ("generation", "revenue_per_mw", "capacity_factor")},
+                    for k in ("revenue_per_mw", "capacity_factor")},
         }
+        ratio = capacity_ratio(d)
+        if ratio is not None:
+            entry["capacity_ratio"] = ratio
         if mlf_fy and s.get("mlf_fy") == mlf_fy:
             mlf_peers = [p["mlf"] for p in ps if p.get("mlf_fy") == mlf_fy]
             if len(mlf_peers) >= MIN_PEERS:
@@ -152,28 +252,39 @@ def build_peers(docs: list[dict]) -> dict | None:
         "window": {"start": window[0], "end": window[-1], "months": WINDOW_MONTHS},
         "mlf_fy": mlf_fy,
         "min_peers": MIN_PEERS,
+        "ramp_months": RAMP_MONTHS,
         "basis": (
-            "Units of the same fuel in the same region, or across the NEM when the region has "
-            f"fewer than {MIN_PEERS} others; only units with all {WINDOW_MONTHS} months of "
-            "generation, capacity factor and revenue published in the window. Generation is the "
-            "window total, revenue is per registered MW, capacity factor is the mean of the "
-            "monthly values, MLF is the latest final factor."
+            "Units of the same kind of plant (AEMO Generation Information technology, split into "
+            "coal, open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped and "
+            "run-of-river hydro, solar, wind and battery) in the same region, or across the NEM "
+            f"when the region has fewer than {MIN_PEERS} others; only units with all "
+            f"{WINDOW_MONTHS} months of generation, capacity factor and revenue published in the "
+            f"window, with output for at least {RAMP_MONTHS} months before it and no Gen Info unit "
+            "still commissioning. Revenue is per registered MW, capacity factor is the mean of "
+            "the monthly values, MLF is the latest final factor."
         ),
         "units_total": len(units),
         "units_counted": len(counted),
+        "left_out": dict(sorted(left_out.items())),
         "units": out_units,
     }
 
 
 def write_peers(gen_dir: str | Path, docs_dir: str | Path, market: str = "NEM") -> Path | None:
-    """Build peers.json from this market's published unit files (semantic-diff gated)."""
+    """Build peers.json from this market's published unit files (semantic-diff gated).
+
+    Returns the file's path when it holds this run's ranks (written, or already identical), None
+    when there is nothing to rank; then any older peers.json is left as it was and the run's
+    manifest must not point the page at it.
+    """
     from .semantic_publish import write_json_if_facts_changed
 
     docs = []
     for path in sorted(Path(gen_dir).glob("*.json")):
         try:
             doc = json.loads(path.read_text())
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            logger.warning("Peers: skipped unreadable %s (%s)", path.name, exc)
             continue
         if isinstance(doc, dict) and doc.get("market", "NEM") == market:
             docs.append(doc)

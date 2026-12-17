@@ -650,10 +650,12 @@ def generate_all(
     gen_info_events: dict | None = None,
     factor_source_status: dict | None = None,
     market: str = "NEM",
+    report: dict | None = None,
 ) -> int:
     """Generate all per-generator JSON files and the index.
 
-    Returns count of generator files written.
+    Returns count of generator files written. When ``report`` is given, sets
+    ``report["peers_file"]``: True only when this run's peers.json holds its ranks.
     """
     gen_dir = output_dir or config.GENERATORS_JSON_DIR
     docs_dir = str(Path(gen_dir).parent)
@@ -799,8 +801,11 @@ def generate_all(
 
     # Peer percentiles for the KPI row, from the unit files just written. A metadata-only run
     # writes files without monthly data, so it leaves the last peers file alone.
+    peers_path = None
     if monthly_aggregates is not None and not monthly_aggregates.empty:
-        write_peers(gen_dir, docs_dir, market=market)
+        peers_path = write_peers(gen_dir, docs_dir, market=market)
+    if report is not None:
+        report["peers_file"] = peers_path is not None
     return count
 
 

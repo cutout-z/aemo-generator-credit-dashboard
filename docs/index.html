@@ -418,7 +418,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">CF = MWh_actual / (MW_nameplate × hours_in_month)</div>
-                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same fuel in its region (NEM-wide when the region has fewer than 5 others) with all 12 months published. A station or portfolio has no peer line. MW_nameplate is the registered capacity in AEMO’s Registration List (for a station or portfolio, the sum over its units). On a unit’s page, when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
+                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same kind of plant in its region (NEM-wide when the region has fewer than 5 others), by AEMO’s Generation Information technology (coal, open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped or run-of-river hydro, solar, wind, battery), with all 12 months published. A unit of unknown or mixed type, or one still commissioning (output for under 12 months before the window, or listed by Gen Info as not yet in service), has no line and is nobody’s peer. A station or portfolio has no peer line. MW_nameplate is the registered capacity in AEMO’s Registration List (for a station or portfolio, the sum over its units). On a unit’s page, when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
                         <div class="tooltip-caveat">Low CF may reflect weather, curtailment, outages, or commissioning ramp-up.</div>
                     </div>
                 </div>
@@ -1366,10 +1366,10 @@ async function selectGenerator(duid) {
             throw new Error(`HTTP ${resp.status} loading data for ${duid}`);
         }
         const data = await resp.json();
-        await loadPeers();
         if (token !== selectionToken) return; // superseded while in flight
         renderCharts(data);
         renderKPIs(data);
+        if (!peersData) loadPeers().then(() => { if (token === selectionToken) addPeerContext(data); });
         // The index row has no Gen Info block; the unit's file does.
         document.getElementById('genCapacity').innerHTML = capacityHTML(data);
         // Download controls only for an accepted, rendered payload
@@ -1972,22 +1972,45 @@ function capacityHTML(gen) {
 }
 
 // Peer comparison (credit-20261217-50). docs/data/peers.json, written by src/peers.py, ranks each
-// unit among units of the same fuel in its region, or NEM-wide when the region has fewer than 5
-// others, over the 12 months most unit files end at; only units with all 12 months published
-// count. Until the lane publishes the file the page shows no rank and no peer line: run_status.json
-// says when a run wrote it (outputs.peers_file), so an unpublished file costs no request.
+// unit among units of the same kind of plant (its group: coal, open-cycle gas, solar, …) in its
+// region, or NEM-wide when the region has fewer than 5 others, over the 12 months most unit files
+// end at; only settled units with all 12 months published count. Until the lane publishes the file
+// the page shows no rank and no peer line: run_status.json says when a run wrote it
+// (outputs.peers_file), so an unpublished file costs no request. The ranks are extras: the page
+// draws a unit without waiting for them, and a failed fetch is tried again on the next selection
+// rather than remembered as "no peers" for the session.
 let peersData = null;
 let peersReady = null;
 function loadPeers() {
     if (!peersReady) {
+        let failed = false;
+        const body = r => { if (!r.ok) failed = true; return r.ok ? r.json() : null; };
         peersReady = fetch('data/run_status.json')
-            .then(r => (r.ok ? r.json() : null))
-            .then(m => (m && m.outputs && m.outputs.peers_file ? fetch('data/peers.json') : null))
-            .then(r => (r && r.ok ? r.json() : null))
-            .catch(() => null)
-            .then(d => { peersData = d && d.units ? d : null; return peersData; });
+            .then(body)
+            .then(m => (m && m.outputs && m.outputs.peers_file ? fetch('data/peers.json').then(body) : null))
+            .catch(() => { failed = true; return null; })
+            .then(d => {
+                peersData = d && d.units ? d : null;
+                if (failed) peersReady = null;
+                return peersData;
+            });
     }
     return peersReady;
+}
+
+// The capacity factor chart's peer-median line, or null (no peers file, or no rank for this unit).
+function peerMedianLine(data) {
+    const peer = peerFor(data, peersData);
+    return peer ? referenceLine(peer.median_cf, 'Peer median ' + (peer.median_cf * 100).toFixed(1) + '%') : null;
+}
+
+// Ranks that arrive after the unit is drawn: redo the KPI row and add the chart's peer line.
+function addPeerContext(data) {
+    if (!peerFor(data, peersData)) return;
+    renderKPIs(data);
+    const el = document.getElementById('chartCapacity');
+    const bench = peerMedianLine(data);
+    if (el && el.data && bench) Plotly.relayout(el, { shapes: [bench.shape], annotations: [bench.annotation] });
 }
 
 // This unit's peer entry, only when its own KPI window is the peers' window.
@@ -2003,10 +2026,21 @@ function ordinal(n) {
     return n + s;
 }
 
+// The peer group's name: the file's group (coal, open-cycle gas, …), else the fuel of an older file.
+function peerGroupName(peer) {
+    return String(peer.group || peer.fuel || '').toLowerCase();
+}
+
 function peerRankText(pct, n, peer) {
     const rank = pct <= 0 ? 'Lowest' : pct >= 100 ? 'Highest' : ordinal(pct) + ' percentile';
     const scope = peer.scope === 'NEM' ? 'NEM-wide' : peer.scope;
-    return rank + ' · ' + n + ' ' + scope + ' ' + String(peer.fuel || '').toLowerCase() + ' peers';
+    return rank + ' · ' + n + ' ' + scope + ' ' + peerGroupName(peer) + ' peers';
+}
+
+// Gen Info lists a unit of this file as not yet in service (In Commissioning, Committed, …).
+function genInfoCommissioning(data) {
+    const units = (data && data.gen_info && Array.isArray(data.gen_info.units)) ? data.gen_info.units : [];
+    return units.some(u => u && u.commitment_status !== 'In Service' && u.commitment_status !== 'Announced Withdrawal');
 }
 
 function monthShift(mo, delta) {
@@ -2037,14 +2071,23 @@ function yoyContext(data) {
         const basis = pick('capacity_basis_mw', cur.concat(prev));
         if (!basis.every(ok) || basis.some(b => b !== basis[0])) return null;
     }
+    // Neither year may hold commissioning: the earlier one must start at least 12 months after the
+    // first month of output, and Gen Info must not list a unit as still commissioning, the rule
+    // src/peers.py ranks by (GPWFEST3, first output May 2025, read +253% on a ramp-up year).
+    const gen = m.generation_mwh || [];
+    const first = m.months.find((mo, i) => ok(gen[i]) && gen[i] > 0);
+    if (!first || first > monthShift(prev[0], -12) || genInfoCommissioning(data)) return null;
     const out = { from: prev[0], to: prev[prev.length - 1] };
-    const g0 = total(pick('generation_mwh', prev)), g1 = total(pick('generation_mwh', cur));
-    if (g0 != null && g1 != null && g0 > 0) out.generation = g1 / g0 - 1;
-    const revKey = pick('revenue_loss_adjusted_aud', cur.concat(prev)).every(ok) ? 'revenue_loss_adjusted_aud' : 'revenue_aud';
-    const r0 = total(pick(revKey, prev)), r1 = total(pick(revKey, cur));
-    if (r0 != null && r1 != null && r0 > 0) out.revenue = r1 / r0 - 1;
     const c0 = total(pick('capacity_factor', prev)), c1 = total(pick('capacity_factor', cur));
     if (c0 != null && c1 != null) out.capacity_factor = (c1 - c0) / KPI_WINDOW;
+    // No % change on a negligible base: under 1% mean capacity factor a year earlier (BDL01 ran at
+    // 0.2% and read +815%). The point change above still shows.
+    const tiny = c0 != null && c0 / KPI_WINDOW < 0.01;
+    const g0 = total(pick('generation_mwh', prev)), g1 = total(pick('generation_mwh', cur));
+    if (!tiny && g0 != null && g1 != null && g0 > 0) out.generation = g1 / g0 - 1;
+    const revKey = pick('revenue_loss_adjusted_aud', cur.concat(prev)).every(ok) ? 'revenue_loss_adjusted_aud' : 'revenue_aud';
+    const r0 = total(pick(revKey, prev)), r1 = total(pick(revKey, cur));
+    if (!tiny && r0 != null && r1 != null && r0 > 0) out.revenue = r1 / r0 - 1;
     return out;
 }
 
@@ -2076,18 +2119,26 @@ function kpiContextHTML(data, peers) {
     const win = fmtMonthLong(peers.window.start) + ' – ' + fmtMonthLong(peers.window.end);
     if (!p) {
         out.foot = ' No peer percentile for this unit: ranks need all 12 months of ' + win +
-            ' published and at least ' + (peers.min_peers || 5) + ' other units of its fuel.';
+            ' published, a year of output before them, a known kind of plant (Gen Info technology) and at least ' +
+            (peers.min_peers || 5) + ' other units of it.';
         return out;
     }
+    // Generation is not ranked: within a group its rank only tracked unit size.
     const pct = p.pct || {};
-    if (pct.generation != null) out.kpiGen += line('data-peer', peerRankText(pct.generation, p.n, p));
     if (pct.revenue_per_mw != null) out.kpiRev += line('data-peer', 'Per MW: ' + peerRankText(pct.revenue_per_mw, p.n, p));
     if (pct.capacity_factor != null) out.kpiCF += line('data-peer', peerRankText(pct.capacity_factor, p.n, p));
     if (pct.mlf != null) out.kpiMLF += line('data-peer', peerRankText(pct.mlf, p.n_mlf || p.n, p));
-    out.foot = ' Percentiles rank this unit among units of the same fuel in ' +
-        (p.scope === 'NEM' ? 'the NEM (its region has fewer than ' + (peers.min_peers || 5) + ' others)' : 'its region') +
-        ' with all 12 months of ' + win + ' published; revenue is ranked per registered MW, MLF on ' +
-        (peers.mlf_fy || 'the latest') + ' finals.';
+    // Per-MW revenue and capacity factor divide by registered capacity: say when Gen Info's differs.
+    if (p.capacity_ratio != null) {
+        const caveat = 'Registered ' + p.capacity_ratio.toFixed(2) + '× Gen Info capacity: ranked on registered MW';
+        if (pct.revenue_per_mw != null) out.kpiRev += line('data-peer-caveat', caveat);
+        if (pct.capacity_factor != null) out.kpiCF += line('data-peer-caveat', caveat);
+    }
+    out.foot = ' Percentiles rank this unit among ' +
+        (p.scope === 'NEM' ? 'the NEM’s ' : p.scope + ' ') + peerGroupName(p) + ' units' +
+        (p.scope === 'NEM' ? ' (its region has fewer than ' + (peers.min_peers || 5) + ' others)' : '') +
+        ' with all 12 months of ' + win + ' published and a year of output before them; revenue is ranked per registered MW, MLF on ' +
+        (peers.mlf_fy || 'the latest') + ' finals. Generation is not ranked: it mostly measures unit size.';
     return out;
 }
 
@@ -2407,8 +2458,7 @@ function renderCharts(data) {
         const cfTraces = [monthLine(monthly.capacity_factor, 'Capacity factor', C('info'), '.1%')];
         const cfRolling = makeRollingTrace(fmtMonths, 'capacity_factor', '.1%');
         if (cfRolling) cfTraces.push(cfRolling);
-        const peer = peerFor(data, peersData);
-        const bench = peer ? referenceLine(peer.median_cf, 'Peer median ' + (peer.median_cf * 100).toFixed(1) + '%') : null;
+        const bench = peerMedianLine(data);
         Plotly.newPlot('chartCapacity', cfTraces, chartLayout({
             height: H.lg,
             xaxis: monthAxis(fmtMonths, 'chartCapacity'),
