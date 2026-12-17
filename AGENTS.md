@@ -1,7 +1,10 @@
-# Design-pass contract — aemo-generator-credit-dashboard
+# aemo-generator-credit-dashboard — repo contract
 
-Read this before touching anything. The design brief (`BRIEF.md`) says *what* to build; this says how
-work here is allowed to happen.
+A public, static dashboard of credit metrics for NEM generators (generation, revenue, capacity factor,
+curtailment, MLF, price capture, FCAS, offers, constraints), and the Python pipeline that builds its data
+from AEMO's public files. Two kinds of work happen here, with different rules: **presentation**
+(`docs/index.html`, `assets/`, `design/`) and the **pipeline** (`src/`, `deploy/`, `tests/`).
+`README.md` documents the data sources and methods; this file says how work here is allowed to happen.
 
 <!-- BEGIN agent-contracts:family -->
 <!-- source: family/AGENTS.family.md sha256:987e068d9f94 — edit in cutout-z/agent-contracts, not here -->
@@ -163,137 +166,139 @@ publish or health failure, `docs/data-pipeline-safety.md`.
 | FCAS regime | FCAS causer-pays contribution factors are DEAD — replaced by the Frequency Performance Payment (FPP) on 8 June 2025 (5-minute contribution factors on NEMWEB). Never recommend or resurrect causer-pays factor tracking; FPP cost-allocation factors per DUID are the future extension. | 2026-09-01 | AEMO/NEMWEB; credit repo `docs/FUTURE_DATA_SOURCES.md` |
 <!-- END agent-contracts:aemo-facts -->
 
-## The five hard rules
+## Rules for every change
 
-1. **Work on a branch, never on `main`.** A design pass gets its own branch (`design/<month>`).
-   `main` is published to the public GitHub Pages site and is what the data lane pushes to.
-2. **Never touch the data or the pipeline.** `docs/data/**`, `src/**`, `deploy/**`, `.github/**`,
-   `data/**` are off limits. This pass changes presentation only.
-3. **Never invent data.** Every figure on screen traces to a file in `docs/data/`. No mock arrays in
-   the page, no placeholder numbers, no "for now" sample series. An empty panel is a state, not a gap
-   to fill (see the `state` pattern).
-4. **Verify in a browser, not by grep.** A change is done when a real browser renders it with real
+1. **Work on a branch, never on `main`.** `main` is the public GitHub Pages site and is what the data
+   lane pushes to. A design pass gets its own branch (`design/<month>`).
+2. **Only the data lane writes `docs/data/**`.** A PR never commits regenerated `docs/data/**`. Running
+   the pipeline locally rewrites it, so restore it before you commit
+   (`git checkout -- docs/data` and `git clean -n docs/data`, then `-f`). `data/` is the local cache and
+   gitignored; `docs/data/processed-cache/**` is tracked by design (`src/processed_cache.py`: a cold
+   runner and the gate restore `data/` from it).
+3. **The lane never writes `docs/index.html`**, a recorded owner decision: `deploy/run-update.sh` stages
+   `docs/data/` only, and `src/config.py` and `src/aer_qa.py` record the 2026-09-19 ruling that the AER QA
+   lane changes no page. Page work cannot be clobbered by a run; data never goes into the page.
+4. **Never invent data.** Every figure on screen traces to a file in `docs/data/`. No mock arrays, no
+   placeholder numbers, no "for now" sample series. An empty panel is a state, not a gap to fill.
+5. **Verify in a browser, not by grep.** A UI change is done when a real browser renders it with real
    data: element present, height > 0, content non-empty. An HTTP 200 on the HTML file proves nothing.
-5. **Keep the tests green.** The suite is `tests/` (`pytest -q`). Many of its files read
-   `docs/index.html`; three find its panels by id — see *Pitfalls*. If a change breaks one, the change or the test
-   is wrong, deliberately: say which in the commit message.
+6. **`bash scripts/gate.sh` is the bar** (§ Gates). If a change breaks a test, the change or the test is
+   wrong, deliberately: say which in the commit message.
 
-   **Baseline on a fresh clone (2026-11-17, `c7266df49` less one duplicate region-filter test; Mac anaconda:
-   nemosis 3.8.1, pandas 2.3.3, pyarrow 23): `595 passed, 12 failed, 3 skipped, 10 errors`.** All 22
-   non-passes are in `tests/test_outputs.py`: a `FileNotFoundError` on generated data that git ignores
-   (`data/**`), which only exists on the lane machine. That is environmental, not a regression. The
-   lane runs the versions pinned in `requirements.txt` (pandas 3, pyarrow 24). `docs/data/processed-cache/**`
-   is *tracked*, by design (`src/processed_cache.py`: a cold runner restores from it). Your bar: the
-   595 keep passing and you add no new failure.
+## Gates and their baseline
 
-## Facts
+`bash scripts/gate.sh` is the merge gate; the landing script runs it on the PR merged onto `main`. It
+restores `data/` from the processed cache, builds `.venv/gate` from `requirements.txt` (the versions the
+lane runs), then runs three legs and prints `gate: OK` only when all pass:
+
+- `pytest` on `tests/` in that venv;
+- `scripts/verify-design.py` (the proof page and `#ADPBA1` in a real browser);
+- `scripts/verify-interactions.py` (search, filters, period, fullscreen, CSV/XLSX, axis drag on both
+  axes, deep links, duration switch, offer-day select, reorder, resize, phone scroll).
+
+The browser legs run under the base `python3`, which needs Playwright and its Chromium. The gate needs
+the network (pinned wheels, the CDN scripts, the shared sidebar).
+
+**Baseline, `origin/main` `bf9721cce`, 2026-12-17: pytest `654 passed, 2 skipped`; both verify scripts
+exit 0; `gate: OK`.** Your bar is no new failure. A bare `pytest` in a clone with no `data/` gives
+`13 failed, 634 passed, 2 skipped, 7 errors`, every non-pass in `tests/test_outputs.py` or
+`tests/test_s311_mlf_provenance.py` reading the missing `data/`: that is the environment, so run the gate
+instead of reporting them.
+
+## Presentation
 
 | | |
 |---|---|
-| What it is | One static page — `docs/index.html` (one inline `<style>`; a small theme `<script>` in `<head>` and the main inline `<script>` in `<body>`), plus the portfolio combiner `assets/js/portfolio.js` |
-| Served by | **GitHub Pages from `docs/` on `main`** — public, no server, no login, no build step at deploy |
+| What it is | One static page, `docs/index.html` (one inline `<style>`; a small theme `<script>` in `<head>` and the main inline `<script>` in `<body>`), plus the portfolio combiner `assets/js/portfolio.js` |
+| Served by | **GitHub Pages from `docs/` on `main`**: public, no server, no login, no build step at deploy. Everything must work as plain files a browser loads; interactivity is client-side only |
 | Stack | Plotly **2.35.2** (CDN), SheetJS **0.20.3** (CDN, XLSX export), Tailwind **v3.4.17 standalone** (compiled CSS, committed) |
 | Shared sidebar | `docs/index.html` loads `https://cutout-z.github.io/aemo-dashboards/nav.js` (repo `cutout-z/aemo-dashboards`, added 2026-10-10): the sidebar and phone top bar every AEMO dashboard shares. It changes there, not here, and a change there reaches this page with no PR here. It pads `body` by 232px at 1024px and wider, so check layout changes at that width. Keep the tag plain (not `defer`) at the end of `<head>` |
-| Data | `docs/data/**` — generator JSONs (one per unit, plus station files), offer curves (`offer_curves/`) + market/quarterly/FCAS/outage/reference files |
-| Presentation entry point | `docs/index.html` → `assets/css/tailwind.src.css` (tokens) → `docs/assets/app.css` (compiled) |
-| Chart colours | `assets/js/chart-tokens.js` (reads the CSS variables) → published to `docs/assets/js/chart-tokens.js` by `./scripts/build-css.sh` |
-| Deep links | selection is by URL hash: `#<DUID>` (e.g. `#CLRKCWF1`, raw, not URI-encoded: `#TARONG#1` works, `#TARONG%231` and `#/<DUID>` do not) — every unit in the search index is directly addressable. A portfolio is `#portfolio=<DUID>,<DUID>,…` (each DUID URI-encoded; `Portfolio.parseHash` in `assets/js/portfolio.js` reads it before the unit hash). The link carries the members only: a portfolio's name stays in the viewer's browser (localStorage `gcd:portfolios`), and the pipeline publishes nothing portfolio-specific (#21, 2026-10-28) |
+| Design language | `assets/css/tailwind.src.css` holds the tokens (surfaces, text, status colours, radii, shadows, two themes) and is the only file with literal colours. `design/design-tokens.md` has the rules; `design/tokens.html` renders every component class live. Colour belongs to an entity, never a series index; status is never colour alone (dot **and** word); `--faint` is the floor for 12px text; every chart has an explicit height |
+| Entry points | `docs/index.html` → `assets/css/tailwind.src.css` → `docs/assets/app.css` (compiled; never inline it back). Chart colours: `assets/js/chart-tokens.js` (reads the CSS variables), published to `docs/assets/js/` by `./scripts/build-css.sh` |
+| Deep links | selection is by URL hash: `#<DUID>` (e.g. `#CLRKCWF1`, raw, not URI-encoded: `#TARONG#1` works, `#TARONG%231` and `#/<DUID>` do not), so every unit in the search index is addressable. A portfolio is `#portfolio=<DUID>,<DUID>,…` (each DUID URI-encoded; `Portfolio.parseHash` in `assets/js/portfolio.js` reads it before the unit hash). The link carries the members only: a portfolio's name stays in the viewer's browser (localStorage `gcd:portfolios`), and the pipeline publishes nothing portfolio-specific (#21, 2026-10-28) |
 | Themes | dark default; the app-bar toggle flips to light and is remembered per viewer (localStorage); `?theme=light` / `?theme=dark` forces one (screenshots, shared links). A flip redraws the charts from the tokens. `tests/test_design_assets.py` fails on any literal colour in the page |
-| Data lane | `deploy/run-update.sh` on the NAS writes **`docs/data/**` only** |
-| Export | CSV + XLSX are client-side (SheetJS). Keep them working; they are used. |
+| Export | CSV + XLSX are client-side (SheetJS). Keep them working; they are used |
 
-**The lane never writes `docs/index.html`** — that is a recorded owner decision (`src/config.py`,
-`src/aer_qa.py` both state it). Your work on the page cannot be clobbered by the daily run, and you
-must not start writing data into `docs/data/` either.
+**Preview and screenshots.** Serve `docs/` as the site root, as Pages does:
+`python3 -m http.server 9350 --bind 127.0.0.1 -d docs`, then open `http://127.0.0.1:9350/#ADPBA1`
+(serve the repo root for `design/tokens.html`). Screenshot with Playwright: cloud browsers cannot reach
+`127.0.0.1`. **Screenshots never go in `docs/`**, the published site: evidence lives in `design/screens/`
+(`verify-design.py --screens` writes `tokens-proof-*.png` and `after-<DUID>-*.png` there).
+`verify-design.py` catches what a diff hides: a component class Tailwind purged, a chart created inside a
+hidden panel (0px), a chart on hard-coded colours, theme-flip breakage.
 
-## Local preview
+**Presentation pitfalls**
 
-```bash
-# GitHub Pages equivalent (serves docs/ as the site root — this is the one that matters)
-cd <repo>/docs && /opt/anaconda3/bin/python3 -m http.server 9350 --bind 127.0.0.1
-# open http://127.0.0.1:9350/  then  http://127.0.0.1:9350/#ADPBA1
-
-# design/ pages (the proof page, anything unpublished)
-cd <repo> && /opt/anaconda3/bin/python3 -m http.server 9351 --bind 127.0.0.1
-# open http://127.0.0.1:9351/design/tokens.html
-```
-
-Screenshot and verify with **Playwright** — cloud browsers cannot reach `127.0.0.1`.
-`design/screens/before-*.png` are the pass baseline (`before-empty`, `before-top`, `before-mid`,
-`before-low`, `before-foot`, `before-phone`); deliver `after-*.png` at the same scroll positions.
-
-**Screenshots never go in `docs/`** — that tree is the published site. Design evidence lives in
-`design/`, alongside the proof page.
-
-**Run the checker, not your eyes:**
-
-```bash
-cd <repo> && /opt/anaconda3/bin/python3 scripts/verify-design.py --dashboard ADPBA1
-```
-
-And the interactions a design pass must not lose (search, filters, period, fullscreen, CSV/XLSX,
-axis drag on both axes, deep links, duration switch, offer-day select, reorder, resize, phone scroll):
-
-```bash
-cd <repo> && /opt/anaconda3/bin/python3 scripts/verify-interactions.py
-```
-
-`verify-design.py` writes nothing by default. Add `--screens` to write the evidence screenshots
-(`design/screens/tokens-proof-*.png`, `after-<DUID>-*.png`) — do that when you mean to commit them.
-
-It catches the three failures that are invisible in a diff — a component class Tailwind purged, a chart
-created inside a hidden panel (0px), a chart still on hard-coded colours instead of the tokens — plus
-theme-flip breakage. Exit code 1 means something is wrong; it must be 0 before you report.
-
-## Pitfalls
-
-- **Plotly renders 0px inside a hidden panel.** Always pass an explicit height
-  (`ChartTokens.HEIGHTS`), and re-layout on reveal if a panel starts collapsed.
-- **`initAxisRangeDrag()`** in `docs/index.html` is a hand-written capture-phase axis-drag handler
-  (grab an axis to scale the range; it preserves box-zoom, wheel and double-click reset). It is
-  load-bearing for how this page is used — if you restructure the charts, keep it working.
-- **Three tests find the page's panels by id**: `tests/test_offer_curve_panel.py` asserts
-  `#offerCurveWrap` and `#offersBox` each sit directly in `#panelOffers` and neither inside `#panelFCAS`;
+- **Plotly renders 0px inside a hidden panel.** Always pass an explicit height (`ChartTokens.HEIGHTS`), and
+  re-layout on reveal if a panel starts collapsed.
+- **`initAxisRangeDrag()`** in `docs/index.html` is a hand-written capture-phase axis-drag handler (grab an
+  axis to scale the range; it preserves box-zoom, wheel and double-click reset). It is load-bearing for how
+  this page is used: if you restructure the charts, keep it working.
+- **Three tests find the page's panels by id**: `tests/test_offer_curve_panel.py` asserts `#offerCurveWrap`
+  and `#offersBox` each sit directly in `#panelOffers` and neither inside `#panelFCAS`;
   `tests/test_curtailment_copy.py` reads from `#panelEconCurtailment` to `#chartEconCurtailment`, and
-  `tests/test_spread_day_basis.py` from `#panelMarketSpread` to `#spreadDuration`. Renaming those ids
-  breaks the build, on purpose. No test reads the region filter or checks the page for an AER panel:
-  `tests/test_aer_qa.py` checks only that the AER QA lane writes nothing but `aer_qa.json` into a
-  temporary docs dir.
-- **Tailwind purges unused component classes.** After adding classes, run `./scripts/build-css.sh` and
-  commit `docs/assets/app.css`, or the styling silently does nothing. The same script republishes
+  `tests/test_spread_day_basis.py` from `#panelMarketSpread` to `#spreadDuration`. Renaming those ids breaks
+  the build, on purpose.
+- **Tailwind purges unused classes.** After adding classes, run `./scripts/build-css.sh` and commit
+  `docs/assets/app.css`, or the styling silently does nothing. The same script republishes
   `chart-tokens.js` and `portfolio.js`; edit the source in `assets/js/`, never the copy in `docs/assets/js/`.
-- **Preflight is off** (`tailwind.config.js`) so the existing inline styles keep working. Forgetting to
-  turn it on at the end means the page keeps two competing resets — the brief's step 1 covers this.
+
+## Pipeline
+
+`python -m src.main` builds `data/` (aggregates, gitignored) and `docs/data/**` (the published JSON, plus
+`run_status.json`, the run manifest); `README.md` § Running Locally lists its flags. Scheduled lanes on the
+owner's NAS runner run `deploy/run-update.sh` with per-lane `PIPELINE_ARGS` (the table is in
+`deploy/README.md`); the daily lane uses `--months-back 2 --refresh-mlf --skip-constraints`. A run pulls
+`main`, runs the pipeline, runs `pytest tests/`, and commits and pushes `docs/data/` only when it changed
+and the tests passed. A run that fails publishes nothing: the published copy keeps the last run that passed.
+
+To check a pipeline change against real data, run the pipeline with the lane's arguments, then
+`.venv/gate/bin/python -m pytest tests/` on its output, then restore `docs/data` (rule 2).
+`docs/data/**` and `run_status.json` are a data contract: readers outside this repo parse them.
+
+**Pipeline pitfalls**
+
 - **`BIDPEROFFER_D` `BANDAVAIL` tranches are incremental** (each band adds MW to the one before): a bid stack
   needs a running sum, and treating them as cumulative gives impossible decreasing stacks.
 - **DUIDs can contain `/` and `#`** (`W/HOE#1`, `TARONG#1`): never use a raw DUID as a filename. Generator and
-  offer-curve files share one injective name, `_safe_filename` (`src/generate_json.py`), published as index.json's
-  `file`; `docs/index.html` fetches both by that key, URI-encoded (`offerCurveUrl`).
+  offer-curve files share one injective name, `_safe_filename` (`src/generate_json.py`), published as
+  index.json's `file`; `docs/index.html` fetches both by that key, URI-encoded (`offerCurveUrl`).
 - **Same-region FCAS blocks are regional averages, not duplicates** (`"scope": "regional_average"`); don't
   re-flag two DUIDs in one region for identical FCAS figures.
-- **nemosis brings only its default columns** (`nemosis.defaults.table_columns[<table>]`): asking for
-  any other column never brings it, and deleting the cached parquet does not help. BIDPEROFFER_D has no
+- **nemosis brings only its default columns** (`nemosis.defaults.table_columns[<table>]`): asking for any
+  other column never brings it, and deleting the cached parquet does not help. BIDPEROFFER_D has no
   `VERSIONNO` and needs none: one row per (DUID, BIDTYPE, DIRECTION, interval) (NAS check 2026-10-22).
   Check the defaults before adding a column; `tests/test_bidperoffer_columns.py` pins BIDPEROFFER_D.
+- **A capacity factor above its bound is a registration question first.** Correct a wrong registered
+  capacity in `config.CAPACITY_OVERRIDES` with the evidence (`README.md` § Capacity Factor > 1.0 and
+  Registration Overrides); never raise a bound or exempt a unit in a test.
 
-## Working alongside Hermes
+## Publishing
 
-Hermes owns the design copy prep, the mirrors/verification, and the brief you are executing. The
-branch is the boundary: two agents editing the same *files* on different branches is fine; on the same
-branch it is not. If you need a data file that does not exist, stop and say so — do not synthesise it.
+- **GitHub Pages serves `docs/` on `main`.** `.github/workflows/deploy-pages.yml` deploys on every push to
+  `docs/**`, so a merged page change and a lane data commit both go live within minutes.
+- **Who writes what on `main`:** code, page and docs through PRs (the family block's publishing and
+  data-and-ETL conditions apply); `docs/data/**` only through the lane's own commits.
+- `.github/workflows/monthly-update.yml` is a manual (`workflow_dispatch`) pipeline run; its last runs, on
+  2026-05-10 and 2026-05-11, failed or were cancelled, so it is no tested fallback.
 
-## Finishing a design pass (the handback)
+## Public repo
+
+Everything here is public: files, commit messages, PR text, handback branches, screenshots. Name no
+private repo, host, home path, account or person; write "the owner" and "the NAS runner". The family
+block's rules on secrets and commit identity apply in full.
+
+## Finishing a change (the handback)
 
 - [ ] Working tree clean; all work committed **on the branch**.
-- [ ] `pytest -q` run, result stated (counts, and any failure named).
-- [ ] `scripts/verify-design.py --dashboard ADPBA1` and `scripts/verify-interactions.py` both exit 0.
+- [ ] `bash scripts/gate.sh` run, result stated (counts, and any failure named), against the baseline.
 - [ ] `./scripts/build-css.sh` run after the last class change; `docs/assets/app.css` and
       `docs/assets/js/*.js` committed.
-- [ ] Screenshots for every surface you changed, at desktop and phone width, in `design/screens/`
-      (never `docs/` — that is the published site).
-- [ ] Presentation-only: `git diff --stat main` shows no `docs/data/**`, `src/**` or `deploy/**`.
-- [ ] A short report: surfaces changed of the ones that exist, what you did not get to, and anything
-      you had to decide that the brief did not cover.
+- [ ] For a UI change: screenshots of every surface you changed, at desktop and phone width (in
+      `design/screens/` when committed, never `docs/`).
+- [ ] `git diff --stat origin/main` shows no `docs/data/**`.
+- [ ] A short report: what changed, what you did not get to, and anything you had to decide that no
+      rule covered.
 
 If you run out of time mid-change: commit what works, leave the branch pushed, and say plainly what is
 half-done. A half-migrated panel that is labelled is worth more than a clean-looking one that is not.

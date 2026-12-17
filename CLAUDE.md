@@ -1,2 +1,2 @@
-# Claude Code: the contract for this repo is AGENTS.md (shared with Hermes and Codex), imported below.
+# Claude Code: the contract for this repo is AGENTS.md (shared with every harness), imported below.
 @AGENTS.md
