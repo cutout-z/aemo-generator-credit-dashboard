@@ -77,7 +77,8 @@ before this run's pipeline started. The GenInfo lane republishes
 as after a restore that put back an older edition.
 
 A rejected push keeps its local commit. While `origin/main` has not moved, the
-next run's pull changes nothing and its push carries that commit with its own;
+next run's pull changes nothing and it pushes that commit with its own, or by
+itself when the run builds the same data;
 once `origin/main` has moved, the pull cannot fast-forward and the reset onto
 `origin/main` drops it (the next run regenerates the data).
 

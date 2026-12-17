@@ -178,6 +178,13 @@ git add docs/data/
 
 if git diff --cached --quiet; then
   echo "No publishable docs/data changes."
+  # A commit whose push was rejected stays local (docs/data went through its
+  # run's gate); this run built the same data, so publish that commit.
+  if [[ "${PUSH_CHANGES}" == "1" && -n "$(git rev-list origin/main..HEAD)" ]]; then
+    echo "Pushing the commit an earlier run could not push."
+    stage="push"
+    git push origin main
+  fi
   prune_raw_cache
   exit 0
 fi

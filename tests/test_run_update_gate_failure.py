@@ -43,7 +43,7 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM":
 
 # The stub pipeline: notes whether it started from a clean docs/data, changes a tracked
 # file and adds an untracked one in a new folder (PIPELINE_WRITES), writes this run's
-# manifest (PIPELINE_MANIFEST: ok, failed or none), sleeps PIPELINE_SLEEP seconds,
+# manifest (PIPELINE_MANIFEST: ok, failed or none; PIPELINE_TIME fixes its times), sleeps PIPELINE_SLEEP seconds,
 # exits PIPELINE_RC.
 PIPELINE = """
 import os, subprocess, sys, time
@@ -62,6 +62,8 @@ if os.environ.get("PIPELINE_MANIFEST", "ok") != "none":
     m = build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=3)
     if os.environ.get("PIPELINE_MANIFEST") == "failed":
         m["run"]["result"] = "failed"
+    if os.environ.get("PIPELINE_TIME"):  # the same bytes from every run
+        m["run"]["started_utc"] = m["run"]["finished_utc"] = os.environ["PIPELINE_TIME"]
     write_run_manifest(m, docs)
 time.sleep(float(os.environ.get("PIPELINE_SLEEP", "0")))
 sys.exit(int(os.environ["PIPELINE_RC"]))
@@ -189,14 +191,18 @@ def test_a_failed_stage_is_recorded_and_docs_data_restored(tmp_path, stage, kwar
                 "docs/data/run_status.json"} <= set(tar.getnames())
 
 
-def test_a_rejected_push_is_recorded(tmp_path):
+@pytest.mark.parametrize("pipeline_time", [
+    pytest.param("2099-01-01T00:00:00Z", id="next-run-same-data"),
+    pytest.param("", id="next-run-own-manifest"),
+])
+def test_a_rejected_push_is_recorded(tmp_path, pipeline_time):
     origin, app = _setup(tmp_path)
     seeded = _origin_head(origin)
     hook = origin / "hooks" / "pre-receive"
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
 
-    run = _run(tmp_path, origin, app)
+    run = _run(tmp_path, origin, app, PIPELINE_TIME=pipeline_time)
 
     assert run.returncode != 0
     record = _record(app)
@@ -207,10 +213,11 @@ def test_a_rejected_push_is_recorded(tmp_path):
     assert local != seeded
 
     # The commit stays local. While origin has not moved, the next run's pull is a no-op
-    # and its push carries that commit too. (Had origin moved, the pull could not
-    # fast-forward and the reset onto origin/main would drop it.)
+    # and its push carries that commit too, also when it builds the same data and has nothing
+    # to commit. (Had origin moved, the pull could not fast-forward and the reset onto
+    # origin/main would drop it.)
     hook.unlink()
-    again = _run(tmp_path, origin, app)
+    again = _run(tmp_path, origin, app, PIPELINE_TIME=pipeline_time)
     assert again.returncode == 0, again.stdout + again.stderr
     assert _git("merge-base", "--is-ancestor", local, "main", cwd=origin) == ""
 
