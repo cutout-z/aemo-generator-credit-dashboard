@@ -146,12 +146,11 @@ The AER re-publishes a small quarterly CSV suite ~6–8 weeks after quarter end 
 - **Outputs**: `docs/data/aer_qa.json` (pass/warn counts, per-check detail, bounded recent reference values, warn `findings`) and the `aer_qa` lane record in `docs/data/run_status.json`. Parsed reference values are cached machine-locally under `data/aer_qa/` (never committed). A failed fetch retains the last-known-good edition and reports the lane **degraded**; `--skip-aer-qa` skips the lane entirely.
 - **First live run** (AER 2026-08 edition, 2026-09-19): 27 pass / 1 warn / 2 reference-only across 4 series. The single warn — TAS1 2025Q4 negative-price share, ours 3.00 % vs the AER's 8.04 % (ratio 0.37) — was diagnosed the same day as a **comparison-window artifact, not a share-calculation bug**. The lane's then-only source, `market_quarterly.json`, is a frozen snapshot (its writer was dropped when the rollup moved into `market_daily.json`); the copy on disk spans 2025-11-01 → 2026-08-01, so its "2025Q4" row covers 61 of 92 days and misses October — Tasmania's heaviest negative-price month of that quarter (12.8 % of 5-minute intervals, vs 2.9 % in November and 3.3 % in December). Over the full 92 days our own `neg_price_share` is 6.39 % (1,693 of 26,496 raw `DISPATCHPRICE` intervals; on the AER's own 30-minute trading basis our raw prices give 357 of 4,417 ≈ 8.08 %, within two intervals of the published 355) → ratio 0.75, inside the band. The stale window also moved the other regions by 1–2 points (SA1 0.48 vs 0.46, VIC1 0.42 vs 0.41, QLD1 0.27 vs 0.28) — inside the band, so only TAS1 tripped. Fixed by reading the live rollup first plus the `partial_coverage` guard; the re-run against the same edition is **67 pass / 0 warn** (10 `partial_coverage`, all 2024Q3 — our series starts 2024-08-01, so that quarter can never be like-for-like).
 
-### Binding network constraints — credit translation
+### Binding network constraints
 
-The Binding Network Constraints panel maps the generator's connection point to constraints via `SPDCONNECTIONPOINTCONSTRAINT` and counts binding hours (marginal value > 0) from `DISPATCHCONSTRAINT`. Above the table, one line says how many of the listed constraints have an ID naming this unit (on a station page, which member each names) and the hours on their rows. The page does not judge whether a limit caps the unit, its station or a group of stations, and does not compare a cap's MW with the unit's capacity: each description says what it limits. The table:
+The Binding Network Constraints panel maps the generator's connection point to constraints via `SPDCONNECTIONPOINTCONSTRAINT` and counts binding hours (marginal value > 0) from `DISPATCHCONSTRAINT`.
 
-- **Classifies each constraint** from the AEMO ID taxonomy: **Own unit** (the ID contains the DUID; a station page shows the member it names), **Commissioning** (`C_` IDs), **Non-conformance** (`NC`), and **System** (every other ID; `N>` / `N>>` are system-normal trip constraints). The class follows the ID only, so a limit that names the station in its description but not in its ID (Yatpool's `V_YATPSF_FLT_25`) reads System
-- **Readable bar labels**, with the raw constraint ID preserved in the hover tooltip
+- **Classifies each constraint** from the AEMO ID taxonomy: **Own unit** (the DUID's own constraint), **Commissioning** (hold-point caps), **Non-conformance**, and **System** — where `N>` / `N>>` are system-normal trip constraints
 
 ---
 
@@ -167,7 +166,7 @@ A single-page static site built with vanilla HTML/CSS/JS and [Plotly.js](https:/
 - **Time selector**: 3M / 6M / 12M / 3Y / 5Y for the monthly performance group (KPIs, MLF and the fixed-window panels are not affected)
 - **Duration selector**: The Regional Price Spreads panel parameterizes the capture window (1h / 2h / 4h / 8h / Decile)
 - **Energy offers and FCAS participation**: per-DUID offer behaviour (BIDDAYOFFER_D + BIDPEROFFER_D) and FCAS offers (BIDPEROFFER_D), offer-based estimates, never settled revenue
-- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System by their ID, with a line counting the listed constraints whose ID names the unit (or a member) and their hours
+- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System
 - **Scope labelling**: Market-level panels are explicitly labelled (regional average / applies to every unit in the region) so they are not mistaken for generator-level data
 - **Methodology tooltips**: Hover over any chart title for formula, methodology, and caveats
 - **Export**: CSV and XLSX of every block on the page

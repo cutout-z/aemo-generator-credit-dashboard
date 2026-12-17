@@ -1,0 +1,403 @@
+{
+ "DUNDWF2": {
+  "duid": "DUNDWF2",
+  "station_name": "Dundonnell Wind Farm",
+  "capacity_mw": 46,
+  "monthly": {
+   "months": [
+    "2026-08",
+    "2026-09",
+    "2026-10"
+   ]
+  },
+  "constraints": {
+   "top_constraints": [
+    {
+     "id": "V_DUNDWF1_2_3_168",
+     "description": "",
+     "total_hours": 692.2
+    },
+    {
+     "id": "V^^V_NIL_SWVIC",
+     "description": "Out = Nil, manage flow towards Moorabool across Haunted Gully to Cressy and Mortlake to Cressy 500kV lines to avoid voltage instability for the loss of Haunted Gully to Cressy 500kV line and both APD ",
+     "total_hours": 531.6
+    },
+    {
+     "id": "I_6F_NS_150",
+     "description": "Discretionary limit of 150 MW on Buronga to Bundey (6F) 330 kV Line (NSW to SA)",
+     "total_hours": 226.5
+    },
+    {
+     "id": "V_DUNDWF1_2_3_168",
+     "description": "Discretionary upper limit on Dundonnell WF (1 + 2 + 3) generation of 168 MW",
+     "total_hours": 165.6
+    },
+    {
+     "id": "V>>NIL_MLGT_MLGT",
+     "description": "Out = NIL, avoid O/L Moorabool to Geelong #1 or #2 on trip of other Moorabool to Geelong line, Feedback",
+     "total_hours": 117.9
+    },
+    {
+     "id": "V^^V_BDBU_SWVIC",
+     "description": "Out = Bundey to Buronga (6F) 330kV line, manage flow towards Moorabool across Haunted Gully to Cressy and Mortlake to Cressy 500kV lines to avoid voltage instability for the loss of Haunted Gully to C",
+     "total_hours": 89.9
+    },
+    {
+     "id": "V_SH_DD_MAC_FLT_965",
+     "description": "Limit Stockyard Hill, Dundonnell, Macarthur, Hawkesdale, and Ryan Corner wind farm total output to 965 MW if Heywood flow is above 500 MW (SA to VIC direction). Swamp otherwise. This is to manage volt",
+     "total_hours": 57.9
+    },
+    {
+     "id": "V>>NIL_MLGT_MLGT_R5",
+     "description": "Out = NIL, avoid O/L Moorabool to Geelong #1 or #2 on trip of other Moorabool to Geelong line, Yallourn W Unit 1 in 500 kV mode, Feedback",
+     "total_hours": 52.9
+    },
+    {
+     "id": "N>>NIL_BU_PST_ML_W",
+     "description": "Out= Nil, avoid O/L Buronga 330kV PST (#5) on trip of Murraylink (from Buronga to Bundey), Feedback",
+     "total_hours": 43.7
+    },
+    {
+     "id": "V>>MLSY_GTKT_MLSY",
+     "description": "Out= Moorabool to Sydenham 500kV line, avoid O/L Geelong to Keilor No.1 or No.3 220kV line on trip of the remaining Moorabool to Sydenham 500kV line, Feedback",
+     "total_hours": 41.6
+    },
+    {
+     "id": "V>>NIL_MLGT_MLGT_R2",
+     "description": "Out = NIL, avoid O/L Moorabool to Geelong #1 or #2 on trip of other Moorabool to Geelong line, Yallourn W Unit 1 in 220 kV mode, Feedback",
+     "total_hours": 34.8
+    },
+    {
+     "id": "V>>NIL_SMTX_SMTX_R5",
+     "description": "Out= Nil, avoid O/L the remaining South Morang 500/330kV F transformer on trip of one South Morang 500/330kV F transformer, radial mode, Yallourn W1 on 500kV mode, Feedback",
+     "total_hours": 30.9
+    },
+    {
+     "id": "F_ESTN++CRML_R60",
+     "description": "Out = Cressy to Moorabool (CRTS-MLTS) 500kV line, Eastern Raise 60 sec Requirement",
+     "total_hours": 29.9
+    },
+    {
+     "id": "V_WEST_MLTS_NETT_750",
+     "description": "Limit the nett MW loss <= 750 MW for the loss of GPWF, Macarthur, Hawkesdale, Ryan Corner, Stockyard Hill WF, Mortlake GT, Dundonnell WF, APD and Heywood flow",
+     "total_hours": 26.5
+    },
+    {
+     "id": "F_ESTN++CRML_R6",
+     "description": "Out = Cressy to Moorabool (CRTS-MLTS) 500kV line, Eastern Raise 6 sec Requirement",
+     "total_hours": 21.5
+    }
+   ],
+   "heatmap": {
+    "months": [
+     "2024-04",
+     "2026-10"
+    ]
+   }
+  }
+ },
+ "station_Dundonnell_Wind_Farm": {
+  "type": "station",
+  "station_name": "Dundonnell Wind Farm",
+  "duids": [
+   "DUNDWF1",
+   "DUNDWF2",
+   "DUNDWF3"
+  ],
+  "capacity_mw": 335,
+  "monthly": {
+   "months": [
+    "2026-08",
+    "2026-09",
+    "2026-10"
+   ]
+  },
+  "constraints": {
+   "top_constraints": [
+    {
+     "id": "V_DUNDWF1_2_3_168",
+     "description": "",
+     "total_hours": 692.2
+    },
+    {
+     "id": "V^^V_NIL_SWVIC",
+     "description": "Out = Nil, manage flow towards Moorabool across Haunted Gully to Cressy and Mortlake to Cressy 500kV lines to avoid voltage instability for the loss of Haunted Gully to Cressy 500kV line and both APD ",
+     "total_hours": 531.6
+    },
+    {
+     "id": "I_6F_NS_150",
+     "description": "Discretionary limit of 150 MW on Buronga to Bundey (6F) 330 kV Line (NSW to SA)",
+     "total_hours": 226.5
+    },
+    {
+     "id": "V_DUNDWF1_2_3_168",
+     "description": "Discretionary upper limit on Dundonnell WF (1 + 2 + 3) generation of 168 MW",
+     "total_hours": 165.6
+    },
+    {
+     "id": "V>>NIL_MLGT_MLGT",
+     "description": "Out = NIL, avoid O/L Moorabool to Geelong #1 or #2 on trip of other Moorabool to Geelong line, Feedback",
+     "total_hours": 117.9
+    },
+    {
+     "id": "V^^V_BDBU_SWVIC",
+     "description": "Out = Bundey to Buronga (6F) 330kV line, manage flow towards Moorabool across Haunted Gully to Cressy and Mortlake to Cressy 500kV lines to avoid voltage instability for the loss of Haunted Gully to C",
+     "total_hours": 89.9
+    },
+    {
+     "id": "V_SH_DD_MAC_FLT_965",
+     "description": "Limit Stockyard Hill, Dundonnell, Macarthur, Hawkesdale, and Ryan Corner wind farm total output to 965 MW if Heywood flow is above 500 MW (SA to VIC direction). Swamp otherwise. This is to manage volt",
+     "total_hours": 57.9
+    },
+    {
+     "id": "V>>NIL_MLGT_MLGT_R5",
+     "description": "Out = NIL, avoid O/L Moorabool to Geelong #1 or #2 on trip of other Moorabool to Geelong line, Yallourn W Unit 1 in 500 kV mode, Feedback",
+     "total_hours": 52.9
+    },
+    {
+     "id": "N>>NIL_BU_PST_ML_W",
+     "description": "Out= Nil, avoid O/L Buronga 330kV PST (#5) on trip of Murraylink (from Buronga to Bundey), Feedback",
+     "total_hours": 43.7
+    },
+    {
+     "id": "V>>MLSY_GTKT_MLSY",
+     "description": "Out= Moorabool to Sydenham 500kV line, avoid O/L Geelong to Keilor No.1 or No.3 220kV line on trip of the remaining Moorabool to Sydenham 500kV line, Feedback",
+     "total_hours": 41.6
+    },
+    {
+     "id": "V>>NIL_MLGT_MLGT_R2",
+     "description": "Out = NIL, avoid O/L Moorabool to Geelong #1 or #2 on trip of other Moorabool to Geelong line, Yallourn W Unit 1 in 220 kV mode, Feedback",
+     "total_hours": 34.8
+    },
+    {
+     "id": "V>>NIL_SMTX_SMTX_R5",
+     "description": "Out= Nil, avoid O/L the remaining South Morang 500/330kV F transformer on trip of one South Morang 500/330kV F transformer, radial mode, Yallourn W1 on 500kV mode, Feedback",
+     "total_hours": 30.9
+    },
+    {
+     "id": "F_ESTN++CRML_R60",
+     "description": "Out = Cressy to Moorabool (CRTS-MLTS) 500kV line, Eastern Raise 60 sec Requirement",
+     "total_hours": 29.9
+    },
+    {
+     "id": "V_WEST_MLTS_NETT_750",
+     "description": "Limit the nett MW loss <= 750 MW for the loss of GPWF, Macarthur, Hawkesdale, Ryan Corner, Stockyard Hill WF, Mortlake GT, Dundonnell WF, APD and Heywood flow",
+     "total_hours": 26.5
+    },
+    {
+     "id": "F_ESTN++CRML_R6",
+     "description": "Out = Cressy to Moorabool (CRTS-MLTS) 500kV line, Eastern Raise 6 sec Requirement",
+     "total_hours": 21.5
+    }
+   ],
+   "heatmap": {
+    "months": [
+     "2024-04",
+     "2026-10"
+    ]
+   }
+  }
+ },
+ "GSTONE4": {
+  "duid": "GSTONE4",
+  "station_name": "Gladstone Power Station",
+  "capacity_mw": 280,
+  "monthly": {
+   "months": [
+    "2026-08",
+    "2026-09",
+    "2026-10"
+   ]
+  },
+  "constraints": {
+   "top_constraints": [
+    {
+     "id": "Q>NIL_LCCP_BCCP",
+     "description": "Out= Nil, avoid O/L Larcom Creek to Calliope River (8859) 275kV line on trip of Bouldercombe to Calliope River (812) 275kV line, Feedback",
+     "total_hours": 267.6
+    },
+    {
+     "id": "Q>NIL_CPWU_CLWU",
+     "description": "Out= Nil, avoid O/L Calliope River to Wurdong (818) 275kV line on trip of Calvale to Wurdong (871) 275kV line, Feedback.  [DS RHS to swamp if 8810+8811 lines O/S]",
+     "total_hours": 206.8
+    },
+    {
+     "id": "Q>NIL_CPWU_CLWU_RAD",
+     "description": "Out= NIL, Boyne Island Potlines radialised, avoid O/L Calliope River to Wurdong (818) 275kV line on trip of Calvale to Wurdong (871) 275kV line, Feedback.",
+     "total_hours": 153.8
+    },
+    {
+     "id": "Q>NIL_LCCP_CLWU",
+     "description": "Out= Nil, avoid O/L Larcom Creek to Calliope River (8859) 275kV line on trip of Calvale to Wurdong (871) 275kV line, Feedback",
+     "total_hours": 153.4
+    },
+    {
+     "id": "Q_CS_1100",
+     "description": "Qld Central to Qld South upper transfer limit of 1100MW (discretionary)",
+     "total_hours": 144.5
+    },
+    {
+     "id": "Q>LCCP_BCCP_CLWU",
+     "description": "Out= Larcom Creek to Calliope River (8859), avoid O/L Bouldercombe to Calliope River (812) on trip of Calvale to Wurdong (871) line, Feedback",
+     "total_hours": 132.5
+    },
+    {
+     "id": "Q>NIL_BI_FB",
+     "description": "Out= Nil, H8 Boyne Island feeder bushing (FB) limit on Calliope River to Boyne Island 132 kV lines",
+     "total_hours": 86.5
+    },
+    {
+     "id": "Q>>NIL_BCCP_LCCP",
+     "description": "Out= Nil, avoid O/L Larcom Creek to Calliope River (8859) 275kV line on trip of Bouldercombe to Calliope River (812) 275kV line, Feedback",
+     "total_hours": 82.8
+    },
+    {
+     "id": "Q:NIL_CS",
+     "description": "Out = Nil, CQ-SQ transient stability limit (upper limit of 2100MW)",
+     "total_hours": 70
+    },
+    {
+     "id": "Q>CPWO_BI_INTACT",
+     "description": "Out= 813 or 814,H8 Boyne Island feeder bushing (FB) limit on Calliope River to Boyne Island 132 kV lines, Feedback",
+     "total_hours": 68.1
+    },
+    {
+     "id": "NSA_Q_GSTONE34_200",
+     "description": "Gladstone 3+4 >= 200 for Network Support Agreement",
+     "total_hours": 63.8
+    },
+    {
+     "id": "Q>LCCP_CLWU_BCCP",
+     "description": "Out= Larcom Creek to Calliope River (8859), avoid O/L Calvale to Wurdong (871) on trip of Bouldercombe to Calliope River (812) line, Feedback",
+     "total_hours": 53
+    },
+    {
+     "id": "NSA_Q_GSTONE34_250",
+     "description": "Gladstone 3 + 4 >= 250 for Network Support Agreement",
+     "total_hours": 47.6
+    },
+    {
+     "id": "Q>CPGG1_CPWU_CPGG2",
+     "description": "Out= Calliope River to Gin Gin (813/1) 275kV line, avoid O/L Calliope River to Wurdong (818) 275kV line on trip of Calliope River to Gin Gin (814/1) 275kV line, Feedback",
+     "total_hours": 45
+    },
+    {
+     "id": "Q>PWSP_PWSP_WOSP",
+     "description": "Out= Palmwoods to South Pine (808) line, avoid O/L on parallel 110kV lines between Palmwoods and South Pine (745/746) on trip of Woolooga to South Pine (807) 275kV line, Feedback",
+     "total_hours": 43.5
+    }
+   ],
+   "heatmap": {
+    "months": [
+     "2024-05",
+     "2026-10"
+    ]
+   }
+  }
+ },
+ "station_Gladstone_Power_Station": {
+  "type": "station",
+  "station_name": "Gladstone Power Station",
+  "duids": [
+   "GSTONE1",
+   "GSTONE2",
+   "GSTONE3",
+   "GSTONE4",
+   "GSTONE5",
+   "GSTONE6"
+  ],
+  "capacity_mw": 1680,
+  "monthly": {
+   "months": [
+    "2026-08",
+    "2026-09",
+    "2026-10"
+   ]
+  },
+  "constraints": {
+   "top_constraints": [
+    {
+     "id": "Q>NIL_LCCP_BCCP",
+     "description": "Out= Nil, avoid O/L Larcom Creek to Calliope River (8859) 275kV line on trip of Bouldercombe to Calliope River (812) 275kV line, Feedback",
+     "total_hours": 267.6
+    },
+    {
+     "id": "Q>NIL_CPWU_CLWU",
+     "description": "Out= Nil, avoid O/L Calliope River to Wurdong (818) 275kV line on trip of Calvale to Wurdong (871) 275kV line, Feedback.  [DS RHS to swamp if 8810+8811 lines O/S]",
+     "total_hours": 206.8
+    },
+    {
+     "id": "Q>NIL_CPWU_CLWU_RAD",
+     "description": "Out= NIL, Boyne Island Potlines radialised, avoid O/L Calliope River to Wurdong (818) 275kV line on trip of Calvale to Wurdong (871) 275kV line, Feedback.",
+     "total_hours": 153.8
+    },
+    {
+     "id": "Q>NIL_LCCP_CLWU",
+     "description": "Out= Nil, avoid O/L Larcom Creek to Calliope River (8859) 275kV line on trip of Calvale to Wurdong (871) 275kV line, Feedback",
+     "total_hours": 153.4
+    },
+    {
+     "id": "Q_CS_1100",
+     "description": "Qld Central to Qld South upper transfer limit of 1100MW (discretionary)",
+     "total_hours": 144.5
+    },
+    {
+     "id": "Q>LCCP_BCCP_CLWU",
+     "description": "Out= Larcom Creek to Calliope River (8859), avoid O/L Bouldercombe to Calliope River (812) on trip of Calvale to Wurdong (871) line, Feedback",
+     "total_hours": 132.5
+    },
+    {
+     "id": "Q>NIL_BI_FB",
+     "description": "Out= Nil, H8 Boyne Island feeder bushing (FB) limit on Calliope River to Boyne Island 132 kV lines",
+     "total_hours": 86.5
+    },
+    {
+     "id": "Q>>NIL_BCCP_LCCP",
+     "description": "Out= Nil, avoid O/L Larcom Creek to Calliope River (8859) 275kV line on trip of Bouldercombe to Calliope River (812) 275kV line, Feedback",
+     "total_hours": 82.8
+    },
+    {
+     "id": "Q:NIL_CS",
+     "description": "Out = Nil, CQ-SQ transient stability limit (upper limit of 2100MW)",
+     "total_hours": 70
+    },
+    {
+     "id": "Q>CPWO_BI_INTACT",
+     "description": "Out= 813 or 814,H8 Boyne Island feeder bushing (FB) limit on Calliope River to Boyne Island 132 kV lines, Feedback",
+     "total_hours": 68.1
+    },
+    {
+     "id": "NSA_Q_GSTONE34_200",
+     "description": "Gladstone 3+4 >= 200 for Network Support Agreement",
+     "total_hours": 63.8
+    },
+    {
+     "id": "Q>LCCP_CLWU_BCCP",
+     "description": "Out= Larcom Creek to Calliope River (8859), avoid O/L Calvale to Wurdong (871) on trip of Bouldercombe to Calliope River (812) line, Feedback",
+     "total_hours": 53
+    },
+    {
+     "id": "NSA_Q_GSTONE34_250",
+     "description": "Gladstone 3 + 4 >= 250 for Network Support Agreement",
+     "total_hours": 47.6
+    },
+    {
+     "id": "Q>CPGG1_CPWU_CPGG2",
+     "description": "Out= Calliope River to Gin Gin (813/1) 275kV line, avoid O/L Calliope River to Wurdong (818) 275kV line on trip of Calliope River to Gin Gin (814/1) 275kV line, Feedback",
+     "total_hours": 45
+    },
+    {
+     "id": "Q>PWSP_PWSP_WOSP",
+     "description": "Out= Palmwoods to South Pine (808) line, avoid O/L on parallel 110kV lines between Palmwoods and South Pine (745/746) on trip of Woolooga to South Pine (807) 275kV line, Feedback",
+     "total_hours": 43.5
+    }
+   ],
+   "heatmap": {
+    "months": [
+     "2024-05",
+     "2026-10"
+    ]
+   }
+  }
+ }
+}

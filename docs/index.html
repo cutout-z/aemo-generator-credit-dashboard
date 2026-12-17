@@ -596,7 +596,7 @@
                     <h3>Binding Network Constraints</h3><button type="button" class="info-btn" aria-label="Methodology"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg></button>
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
-                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT. The class follows the constraint ID: Own unit when it contains the DUID (a station page names the member), Commissioning for C_ IDs, Non-conformance for NC, System for every other ID. Each description says what a constraint limits; the page does not judge whose limit it is.
+                        Maps generator connection point to network constraints via SPDCONNECTIONPOINTCONSTRAINT, then counts hours each constraint was binding (marginal value &gt; 0) from DISPATCHCONSTRAINT.
                         <div class="tooltip-caveat">~20% of generators lack connection point data. Constraint mapping is approximate.</div>
                     </div>
                 </div>
@@ -1996,18 +1996,6 @@ function fmtMonthLong(label) {
     return label;
 }
 
-// S3-03: human-readable window label for constraint observations, e.g.
-// "Mar 2025 – Feb 2026". Empty string when no month axis exists.
-function constraintWindowLabel(data) {
-    const months = data && data.constraints && data.constraints.heatmap && data.constraints.heatmap.months
-        ? data.constraints.heatmap.months
-        : (data && data.monthly && data.monthly.months ? data.monthly.months : null);
-    if (months && months.length > 0) {
-        return fmtMonth(months[0]) + ' \u2013 ' + fmtMonth(months[months.length - 1]);
-    }
-    return '';
-}
-
 // Audit 2026-10-07 (S1-1): constraint data can trail generation by months (it
 // ended Mar 2026 while generation ran to Aug 2026). `asof` is the newest month
 // of the whole constraint dataset (run_status.json sources.constraints.asof_month);
@@ -2150,64 +2138,9 @@ function constraintMemberDuids(data) {
     return data && data.duid ? [String(data.duid).toUpperCase()] : [];
 }
 
-// The table has one row per constraint and limit (_add_constraints_doc), so one
-// constraint whose limit changed spans several rows: count constraints by ID.
-function constraintCountIds(rows) {
-    return new Set((rows || []).map(c => c.id)).size;
-}
-
 function constraintReferencesOwnUnit(data, id) {
-    return constraintNamedMember(data, id) != null;
-}
-
-// The member DUID a constraint ID names (the longest, so GPWFWST10 is not read as GPWFWST1), or null.
-function constraintNamedMember(data, id) {
     const idUpper = String(id).toUpperCase();
-    const named = constraintMemberDuids(data).filter(m => idUpper.includes(m));
-    return named.length ? named.sort((a, b) => b.length - a.length)[0] : null;
-}
-
-// The constraint panel's summary line. It states only what the table shows: how many of the listed
-// constraints have an ID naming this unit (on a station or portfolio page, which member each names)
-// and the hours on their rows. Whether a limit caps the unit, the station or a group is in each
-// description, and the page does not infer it (credit-20261217-48).
-function constraintSummaryHTML(data, windowLabel) {
-    const tc = (data && data.constraints && data.constraints.top_constraints) || [];
-    if (!tc.length) return '';
-    const members = constraintMemberDuids(data);
-    const multi = members.length > 1;
-    const listedN = constraintCountIds(tc);  // a constraint with two limits is two rows, one constraint
-    const byMember = new Map();
-    let hours = 0;
-    const namingIds = new Set();
-    tc.forEach(c => {
-        const m = constraintNamedMember(data, c.id);
-        if (!m) return;
-        namingIds.add(c.id);
-        hours += c.total_hours || 0;
-        const e = byMember.get(m) || { ids: new Set(), hours: 0 };
-        e.ids.add(c.id);
-        e.hours += c.total_hours || 0;
-        byMember.set(m, e);
-    });
-    const subject = multi ? 'a member unit' : esc(members[0] || 'this unit');
-    const head = '<b>Constraints naming ' + (multi ? 'a member unit' : 'this unit') +
-        ' (through ' + (windowLabel || 'reported window') + '):</b> ';
-    const listed = listedN + ' constraint' + (listedN === 1 ? '' : 's') + ' listed';
-    let body;
-    if (!namingIds.size) {
-        body = 'none of the ' + listed + ' has an ID naming ' + subject + '.';
-    } else {
-        body = namingIds.size + ' of the ' + listed + (namingIds.size === 1 ? ' has' : ' have') + ' an ID naming ' + subject;
-        if (multi) {
-            body += ': ' + [...byMember.entries()]
-                .sort((a, b) => b[1].hours - a[1].hours)
-                .map(([m, e]) => esc(m) + ' in ' + e.ids.size + ' (' + e.hours.toFixed(1) + ' h)')
-                .join(', ');
-        }
-        body += '; ' + (namingIds.size === 1 ? 'its rows sum' : 'their rows sum') + ' to ' + hours.toFixed(1) + ' h bound.';
-    }
-    return head + body + ' Each row is one constraint at one limit, with the hours it bound; its description says what it limits.';
+    return constraintMemberDuids(data).some(m => idUpper.includes(m));
 }
 
 // Inject (or update) a period label span next to the chart panel's <h3> title
@@ -2849,20 +2782,17 @@ function renderCharts(data) {
         // constraintMemberDuids above) — never an empty-string substring match.
         const referencesOwnUnit = (id) => constraintReferencesOwnUnit(data, id);
 
-        // One plain line, true on a unit, station or portfolio page: how many listed constraints have an
-        // ID naming the unit (or a member), and their hours. It makes no claim about what a limit caps
-        // (credit-20261217-48): the old line compared a hold point's MW with the page's capacity, which on
-        // a station page set one member's cap against the whole station's MW.
+        // The box above the table holds only the data-lag pill, shown when constraint data trails generation.
         const summaryBox = document.getElementById('constraintSummaryBox');
         if (summaryBox) {
-            let html = constraintSummaryHTML(data, constraintWindowLabel(data));
+            let html = '';
             const lagMonth = constraintLagMonth(constraintsAsof, data);
             if (lagMonth) {
                 html = '<span class="pill pill-warn mr-1.5 align-middle" data-constraints-lag><span class="badge-dot"></span>' +
                     'Constraint data through ' + fmtMonthLong(lagMonth) + '</span>' + html;
             }
             summaryBox.innerHTML = html;
-            summaryBox.style.display = 'block';
+            summaryBox.style.display = html ? 'block' : 'none';
         }
 
         // Horizontal bar chart — top constraints by hours bound
@@ -2875,8 +2805,6 @@ function renderCharts(data) {
             : c.id.startsWith('NC') ? 'Non-conformance'
             : 'System';
         const maxHours = Math.max(...tc.map(c => c.total_hours || 0), 1);
-        // On a station or portfolio page, the member a row's ID names.
-        const namedMember = c => constraintMemberDuids(data).length > 1 ? constraintNamedMember(data, c.id) : null;
         const rows = tc.map(c => {
             const cls = classify(c);
             const token = CLASS_TOKEN[cls];
@@ -2884,8 +2812,7 @@ function renderCharts(data) {
             const pct = Math.max(2, Math.round(100 * (c.total_hours || 0) / maxHours));
             return '<tr data-row>' +
                 '<td class="td pl-5 font-mono text-[12px] text-ink sm:whitespace-nowrap">' + esc(constraintLabel(c)) + '</td>' +
-                '<td class="td"><span class="badge"><span class="swatch" style="' + ChartTokens.swatchStyle(token) + '"></span>' + cls + '</span>' +
-                    (namedMember(c) ? ' <span class="font-mono text-[11px] text-faint" data-member>' + esc(namedMember(c)) + '</span>' : '') + '</td>' +
+                '<td class="td"><span class="badge"><span class="swatch" style="' + ChartTokens.swatchStyle(token) + '"></span>' + cls + '</span></td>' +
                 '<td class="td-num max-sm:text-left"><span class="flex items-center justify-end gap-2.5 max-sm:justify-start">' +
                     '<span class="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-surface-3" aria-hidden="true">' +
                         '<span class="block h-full rounded-full" style="width:' + pct + '%;background:' + C(token) + '"></span></span>' +
@@ -3496,8 +3423,6 @@ function buildConstraintRows(data) {
         'Classification': constraintReferencesOwnUnit(data, x.id) ? 'Own unit'
             : x.id.startsWith('C_') ? 'Commissioning'
             : x.id.startsWith('NC') ? 'Non-conformance' : 'System',
-        // A station or portfolio names the member the ID holds, as the table does.
-        ...(constraintMemberDuids(data).length > 1 ? { 'Member Named': constraintNamedMember(data, x.id) || '' } : {}),
         'Description': x.description || '',
         'Hours Bound': x.total_hours,
     }));
