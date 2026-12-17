@@ -16,7 +16,7 @@ the two differ, `AGENTS.md` wins. Checked against the code on 2026-12-17.
 | Deep links | selection is by URL hash: `#<DUID>` (e.g. `#CLRKCWF1`, raw, not URI-encoded: `#TARONG#1` works, `#TARONG%231` and `#/<DUID>` do not), so every unit in the search index is addressable. A portfolio is `#portfolio=<DUID>,<DUID>,…` (each DUID URI-encoded; `Portfolio.parseHash` in `assets/js/portfolio.js` reads it before the unit hash). The link carries the members only: a portfolio's name stays in the viewer's browser (localStorage `gcd:portfolios`), and the pipeline publishes nothing portfolio-specific (#21, 2026-10-28) |
 | Themes | dark default; the app-bar toggle flips to light and is remembered per viewer (localStorage); `?theme=light` / `?theme=dark` forces one (screenshots, shared links). A flip redraws the charts from the tokens. `tests/test_design_assets.py` fails on any literal colour in the page |
 | Export | CSV + XLSX are client-side (SheetJS). Keep them working; they are used |
-| Data | `docs/data/**`: generator JSONs (one per unit, plus station files), offer curves (`offer_curves/`), and market, quarterly, FCAS, outage and reference files |
+| Data | `docs/data/**`: generator JSONs (one per unit, plus station files), offer curves (`offer_curves/`), and market, quarterly, FCAS, outage and reference files. The app bar dates the data from `run_status.json` (`dataStatus()`): the data month, the NEM date of the last run, and **Stale** with its reasons under the bar when that run is over 36 hours old or the next month is overdue |
 
 ## Preview and screenshots
 

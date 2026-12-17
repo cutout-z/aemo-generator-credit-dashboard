@@ -232,9 +232,11 @@ recipe and pitfalls in full; read it before page work. The rules:
 `python -m src.main --help` lists its flags. Lanes on the owner's NAS runner run `deploy/run-update.sh`
 with per-lane `PIPELINE_ARGS` (`deploy/README.md`); the daily lane uses `--months-back 2 --refresh-mlf
 --skip-constraints`. A run pulls `main`, runs the pipeline, runs `pytest tests/`, and commits and pushes
-`docs/data/` only when it changed and the tests passed; a run that fails publishes nothing. (PR #46, not on
-`main` as of 2026-12-17, adds a failed-run record in the lane clone's `.git/run-update/`, restores
-`docs/data` after a failure, and refuses to publish a missing or failed `run_status.json`.)
+`docs/data/` only when it changed, the tests passed and `python -m src.run_status check-publishable`
+accepts this run's `run_status.json`. A run that fails at any stage, or is stopped by HUP, INT or TERM,
+publishes nothing, records the stage and exit code in the lane clone's `.git/run-update/`, and puts
+`docs/data` back to the last commit (`deploy/README.md` § Failed runs). A run whose sync changes
+`run-update.sh` re-executes the new copy once.
 
 **Check a pipeline change on real data in a throwaway worktree**, never your working copy, where the run
 mixes regenerated `data/` and `docs/data/` into your diff:
