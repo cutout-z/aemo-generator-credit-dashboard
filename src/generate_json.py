@@ -23,6 +23,7 @@ from .aggregate import (
     MLF_STATUS_PRIOR_CARRY,
     MLF_STATUS_UNKNOWN,
 )
+from .peers import write_peers
 
 logger = logging.getLogger(__name__)
 
@@ -734,10 +735,12 @@ def generate_all(
     gen_info_events: dict | None = None,
     factor_source_status: dict | None = None,
     market: str = "NEM",
+    report: dict | None = None,
 ) -> int:
     """Generate all per-generator JSON files and the index.
 
-    Returns count of generator files written.
+    Returns count of generator files written. When ``report`` is given, sets
+    ``report["peers_file"]``: True only when this run's peers.json holds its ranks.
     """
     gen_dir = output_dir or config.GENERATORS_JSON_DIR
     docs_dir = str(Path(gen_dir).parent)
@@ -879,10 +882,19 @@ def generate_all(
         constraint_data=constraint_data,
         market=market,
         written=written,
+        gen_info=gen_info,
     )
     logger.info(f"Wrote {station_count} station aggregate files")
 
     prune_orphan_files(gen_dir, written, market=market)
+
+    # Peer percentiles for the KPI row, from the unit files just written. A metadata-only run
+    # writes files without monthly data, so it leaves the last peers file alone.
+    peers_path = None
+    if monthly_aggregates is not None and not monthly_aggregates.empty:
+        peers_path = write_peers(gen_dir, docs_dir, market=market)
+    if report is not None:
+        report["peers_file"] = peers_path is not None
     return count
 
 
@@ -962,10 +974,13 @@ def _generate_station_files(
     constraint_data: pd.DataFrame | None = None,
     market: str = "NEM",
     written: set[str] | None = None,
+    gen_info: pd.DataFrame | None = None,
 ) -> int:
     """Generate station-level aggregation files for multi-DUID stations.
 
-    ``written`` collects the file names produced (for orphan pruning).
+    ``written`` collects the file names produced (for orphan pruning). ``gen_info`` is the
+    Gen Info register (None when the run has none): each member's commitment status goes on
+    the station file beside its first month of output (station_members).
     """
     # Group generators by station name
     station_groups = generators.groupby("STATION_NAME")
@@ -1016,6 +1031,7 @@ def _generate_station_files(
                     station_monthly, total_capacity, fuel, capacity_by_duid,
                     member_fuels=member_fuels,
                 )
+                doc["members"] = station_members(duids, station_monthly, gen_info)
 
         # Per-DUID MLFs
         if mlf_history is not None and not mlf_history.empty:
@@ -1143,6 +1159,35 @@ def _generate_station_files(
         logger.info(f"Added {len(station_entries)} {market} station entries to index.json")
 
     return count
+
+
+def station_members(
+    duids: list[str], station_monthly: pd.DataFrame, gen_info: pd.DataFrame | None,
+) -> list[dict]:
+    """Each member's first month of output and Gen Info commitment statuses, for the station page.
+
+    A station file has no Gen Info block and its output is the members' sum, so a member still
+    ramping up (Tallawarra B beside Tallawarra A, a battery added to a solar farm) read as the
+    station's growth on the KPI row's change on last year. The page compares a station only when
+    every member has a year of output before the earlier year and none is listed as commissioning.
+    ``gen_info_statuses`` is None when the run had no Gen Info (status unknown), [] when the
+    register has no row for the DUID (as a unit file with no gen_info block).
+    """
+    produced = station_monthly[pd.to_numeric(station_monthly["generation_mwh"], errors="coerce") > 0]
+    first = produced.groupby("duid")["month"].min().astype(str).to_dict() if not produced.empty else {}
+    have_gen_info = gen_info is not None and not gen_info.empty
+    members = []
+    for duid in duids:
+        statuses = None
+        if have_gen_info:
+            rows = gen_info[gen_info["duid"] == duid]
+            statuses = sorted({_text(s) for s in rows["commitment_status"] if _text(s)})
+        members.append({
+            "duid": duid,
+            "first_output_month": first.get(duid),
+            "gen_info_statuses": statuses,
+        })
+    return members
 
 
 def reporting_capacity(

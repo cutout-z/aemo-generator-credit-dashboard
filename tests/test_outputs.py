@@ -8,6 +8,7 @@ import json
 from calendar import monthrange
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 import pandas as pd
 import pytest
@@ -16,6 +17,9 @@ from src import config as _config
 from src.fetch_mlf import MLF_HISTORY_COLUMNS, fetch_mlf_data, validate_mlf_history
 from src.freshness import check_monthly_freshness, check_daily_freshness
 from src.lineage import merge_lineage_monthly
+from src.peers import MIN_PEERS, RAMP_MONTHS, RULE_VERSION, build_peers, peer_group, published_check
+from src.peers import _month_shift as _peers_month_shift
+from src.peers import _window as _peers_window
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -780,6 +784,93 @@ class TestJsonOutputs:
         bogus = dict(data_units[0], file="__definitely_missing__")
         with pytest.raises(FileNotFoundError, match="__definitely_missing__"):
             _assert_selected_json_present([bogus], GENERATORS_DIR)
+
+
+# ─── Peer percentiles (docs/data/peers.json, src/peers.py) ───────────────────
+
+
+class TestPeers:
+    """Ranks rebuilt from the published unit files keep the peer rules, checked against the unit
+    files themselves, and a published peers.json is exactly that rebuild (credit-20261217-50
+    review: coal was ranked among gas peakers and commissioning units among settled ones)."""
+
+    @pytest.fixture(scope="class")
+    def docs(self):
+        out = {}
+        for p in sorted(GENERATORS_DIR.glob("*.json")):
+            d = json.loads(p.read_text())
+            if isinstance(d, dict) and d.get("duid") and not d.get("type") and d.get("market", "NEM") == "NEM":
+                out[d["duid"]] = d
+        return out
+
+    @pytest.fixture(scope="class")
+    def rebuilt(self, docs):
+        p = build_peers(list(docs.values()))
+        assert p and p["units"], "no unit ranked from the published files"
+        return p
+
+    def test_each_rank_is_among_one_known_settled_group(self, docs, rebuilt):
+        start = rebuilt["window"]["start"]
+        first_allowed = _peers_month_shift(start, -RAMP_MONTHS)
+        bad = []
+        for duid, u in rebuilt["units"].items():
+            d = docs[duid]
+            gen = d["monthly"]["generation_mwh"]
+            first = next((m for m, g in zip(d["monthly"]["months"], gen) if g and g > 0), None)
+            statuses = {x.get("commitment_status") for x in (d.get("gen_info") or {}).get("units") or []}
+            if u.get("group") is None or u["group"] != peer_group(d):
+                bad.append(f"{duid}: group {u.get('group')!r}")
+            if first is None or first > first_allowed or not statuses <= {"In Service", "Announced Withdrawal"}:
+                bad.append(f"{duid}: commissioning (first output {first}, Gen Info {sorted(map(str, statuses))})")
+            if not set(u["pct"]) <= {"revenue_per_mw", "capacity_factor", "mlf"}:
+                bad.append(f"{duid}: ranks {sorted(u['pct'])}")
+            if u["fuel"] == "Fossil" and u["group"] not in ("coal", "open-cycle gas", "combined-cycle gas", "gas steam turbine"):
+                bad.append(f"{duid}: Fossil in group {u['group']!r}")
+        assert not bad, bad[:10]
+
+    def test_peer_count_and_median_match_the_unit_files(self, docs, rebuilt):
+        window = set(_peers_window(rebuilt["window"]["end"]))
+        ranked = rebuilt["units"]
+
+        def mean_cf(duid):
+            m = docs[duid]["monthly"]
+            vals = [cf for mo, cf in zip(m["months"], m["capacity_factor"]) if mo in window]
+            assert len(vals) == len(window), duid
+            return sum(vals) / len(vals)
+
+        bad = []
+        for duid, u in ranked.items():
+            others = [o for o, v in ranked.items() if o != duid and v["group"] == u["group"]
+                      and (u["scope"] == "NEM" or docs[o]["region"] == u["scope"])]
+            if u["scope"] != "NEM" and docs[duid]["region"] != u["scope"]:
+                bad.append(f"{duid}: scope {u['scope']} but region {docs[duid]['region']}")
+            if u["n"] != len(others) or u["n"] < MIN_PEERS:
+                bad.append(f"{duid}: n {u['n']} but {len(others)} ranked units of its group")
+            elif abs(u["median_cf"] - median(mean_cf(o) for o in others)) > 1e-4:
+                bad.append(f"{duid}: median_cf {u['median_cf']}")
+        assert not bad, bad[:10]
+
+    def test_published_peers_file_is_this_rebuild(self, rebuilt):
+        path = DOCS_DATA_DIR / "peers.json"
+        manifest_path = DOCS_DATA_DIR / "run_status.json"
+        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        flagged = bool((manifest.get("outputs") or {}).get("peers_file"))
+        if not flagged:
+            pytest.skip("run_status.json does not point the page at peers.json (not published yet)")
+        assert path.exists(), "run_status.json says peers_file but docs/data/peers.json is missing"
+        published = json.loads(path.read_text())
+        # A rule change cannot rebuild the published file before the lane runs it, so equality is
+        # required only of a file built by these rules; once a run of these rules has happened
+        # (the lane runs this suite after its own run), the file must be theirs.
+        verdict = published_check(published, manifest.get("outputs"))
+        assert verdict != "stale", (
+            f"the last run applied peer rules v{RULE_VERSION} but peers.json is "
+            f"v{published.get('rule_version', 1)}: the run did not write the file the page reads")
+        if verdict == "earlier_rules":
+            pytest.skip(f"peers.json was built by peer rules v{published.get('rule_version', 1)}, this code is "
+                        f"v{RULE_VERSION}; the next lane run rebuilds it")
+        assert published["window"] == rebuilt["window"]
+        assert published["units"] == rebuilt["units"]
 
 
 # ─── Curtailment FY rollup (consumed by renewable dashboard) ─────────────────
