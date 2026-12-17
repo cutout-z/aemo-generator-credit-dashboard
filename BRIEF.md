@@ -4,8 +4,9 @@
 > `design/screens/after-*.png`). The rules from it that still hold are in `AGENTS.md` § Presentation, and
 > where the two differ `AGENTS.md` wins. Kept because `tailwind.config.js`,
 > `scripts/verify-interactions.py` and `docs/index.html` cite its steps. Out of date below: the test
-> baseline (the gate's is in `AGENTS.md` § Gates), `pytest -q` as the test command, and "AGENTS.md
-> forbids the trees" (it no longer does).
+> baseline and `pytest -q` as the test command (the bar is `AGENTS.md` § Gates), "AGENTS.md forbids
+> the trees" (it no longer does), and § Evidence's pinned tests: no test reads `populateFilters()`'s
+> region options any more, and the panel-id pins are in `design/page-reference.md` § Pitfalls.
 
 Paste this whole file as the FIRST message to the coding agent, with the project folder
 (your clone of this repo) open. Read `CLAUDE.md` → `AGENTS.md` (the contract) before
