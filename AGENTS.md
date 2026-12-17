@@ -178,12 +178,13 @@ publish or health failure, `docs/data-pipeline-safety.md`.
    cannot clobber page work, and data never goes into the page. (The owner's recorded 2026-09-19 decision,
    in `src/config.py` and `src/aer_qa.py`, is narrower: AER QA data gets no panel, chart or page change.)
 4. **Never invent data.** Every figure on screen traces to a file in `docs/data/`: no mock arrays, no
-   placeholder numbers, no "for now" series. An empty panel is a state, not a gap to fill. If a data file
+   placeholder numbers, no "for now" series. An empty panel is a state (the `.state` class), not a gap to fill. If a data file
    you need doesn't exist, stop and say so; don't synthesise it.
 5. **Verify a UI change in a real browser** with real data: element present, height > 0, content
    non-empty. An HTTP 200 on the HTML file proves nothing.
-6. **`bash scripts/gate.sh` is the bar** (§ Gates). If a change breaks a test, the change or the test is
-   wrong, deliberately: say which in the commit message.
+6. **`bash scripts/gate.sh` is the bar** (§ Gates). Several tests read `docs/index.html`, and three find
+   its panels by id (§ Presentation). If a change breaks a test, the change or the test is wrong,
+   deliberately: say which in the commit message.
 
 ## Gates
 
@@ -247,8 +248,9 @@ output; then `git worktree remove --force <tmp>`. The run downloads many GB into
 - **DUIDs can contain `/` and `#`** (`W/HOE#1`): never a raw DUID as a filename; use `_safe_filename`
   (`src/generate_json.py`), published as index.json's `file`.
 - **Same-region FCAS blocks are regional averages** (`"scope": "regional_average"`), not duplicates.
-- **nemosis brings only its default columns** (`nemosis.defaults.table_columns[<table>]`); check them
-  before adding one. `tests/test_bidperoffer_columns.py` pins BIDPEROFFER_D.
+- **nemosis brings only its default columns** (`nemosis.defaults.table_columns[<table>]`): asking for
+  another never brings it, and deleting the cached parquet does not help. BIDPEROFFER_D has no
+  `VERSIONNO` and needs none. `tests/test_bidperoffer_columns.py` pins its columns.
 - **A capacity factor above its bound is a registration question first, and the bound is an
   instrument.** If the registered capacity is wrong, correct it in `config.CAPACITY_OVERRIDES` with the
   evidence (`README.md` § Capacity Factor > 1.0 and Registration Overrides). If the registration is right

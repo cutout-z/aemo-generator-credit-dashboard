@@ -41,6 +41,8 @@ hidden panel (0px), a chart on hard-coded colours, theme-flip breakage.
   `tests/test_spread_day_basis.py` from `#panelMarketSpread` to `#spreadDuration`. Renaming those ids breaks
   the build, on purpose. No test reads the region filter or checks the page for an AER panel:
   `tests/test_aer_qa.py` checks only that the AER QA lane writes nothing but `aer_qa.json`.
+- **Unit and offer-curve files are fetched by index.json's `file` key**, URI-encoded (`offerCurveUrl`),
+  never by the raw DUID, which can contain `/` and `#`.
 - **Tailwind purges unused classes.** After adding classes, run `./scripts/build-css.sh` and commit
   `docs/assets/app.css`, or the styling silently does nothing. The same script republishes
   `chart-tokens.js` and `portfolio.js`; edit the source in `assets/js/`, never the copy in `docs/assets/js/`.
