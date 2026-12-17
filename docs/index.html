@@ -1942,6 +1942,87 @@ function constraintReferencesOwnUnit(data, id) {
     return constraintMemberDuids(data).some(m => idUpper.includes(m));
 }
 
+// The first word of the station name ("Yatpool" for Yatpool Solar Farm), used to read a
+// unit cap whose ID uses another abbreviation (V_YATPSF_FLT_25). A portfolio's name is the
+// viewer's own label, never a station's, so it has none.
+function constraintStationStem(data) {
+    if (!data || data.type === 'portfolio') return '';
+    const m = String(data.station_name || '').trim().match(/^[A-Za-z][A-Za-z-]*/);
+    return m ? m[0] : '';
+}
+
+// A cap on this unit's own output read from the constraint's description: the station named
+// as the subject of "<station> … upper limit to|of N MW", or a commissioning hold point "for
+// <station> … of N MW" (credit-20261217-48: YATSF1's V_YATPSF_FLT_25 was classed System).
+// Returns { mw, shared } or null; shared when the subject names more than one unit or site
+// ("Murra Warra Wind Farm 1+2", "White Rock wind farm and White Rock solar farm"), so the
+// cap is not compared with this unit's nameplate alone.
+function constraintUnitCap(data, c) {
+    const stem = constraintStationStem(data);
+    if (!stem || !c) return null;
+    const desc = String(c.description || '').replace(/^\s*Out\s*=\s*Nil\s*,\s*/i, '');
+    const num = '\\+?(\\d+(?:\\.\\d+)?)\\s*MW';
+    const cap = desc.match(new RegExp('^(?:Limit\\s+)?(' + stem + '\\b[^,;]*?)\\s+upper limit (?:to|of)\\s+' + num, 'i'));
+    const hold = desc.match(new RegExp('hold point constraint for\\s+(' + stem + '\\b.*?)\\s+of\\s+' + num, 'i'));
+    const m = cap || hold;
+    if (!m) return null;
+    return { mw: parseFloat(m[2]), shared: /\+|\band\b|,|&/i.test(m[1]) };
+}
+
+// Own unit: the ID names a member DUID, or the description caps this unit by station name.
+function constraintIsOwn(data, c) {
+    return constraintReferencesOwnUnit(data, c.id) || constraintUnitCap(data, c) != null;
+}
+
+function constraintClass(data, c) {
+    return constraintIsOwn(data, c) ? 'Own unit'
+        : c.id.startsWith('C_') ? 'Commissioning'
+        : c.id.startsWith('NC') ? 'Non-conformance'
+        : 'System';
+}
+
+// The sentence above the constraint table. Only a constraint that names this unit (by DUID or
+// station) is called its own. Anything else is described as what it is, never asserted to be
+// "not unit-specific": a limit can name a unit in ways this reading cannot see.
+function constraintSummaryHTML(data, windowLabel) {
+    const tc = (data && data.constraints && data.constraints.top_constraints) || [];
+    if (!tc.length) return '';
+    const through = ' (through ' + (windowLabel || 'reported window') + '):</b> ';
+    const own = tc.filter(c => constraintIsOwn(data, c));
+    const ownHours = own.reduce((s, c) => s + (c.total_hours || 0), 0);
+    const caps = [];
+    own.forEach(c => {
+        const unitCap = constraintUnitCap(data, c);
+        const hours = c.total_hours || 0;
+        if (unitCap) {
+            if (!unitCap.shared) caps.push({ mw: unitCap.mw, pm: c.id.startsWith('C_'), hours });
+        } else if (c.id.startsWith('C_')) {
+            const m = c.id.match(/_(\d+)(?:_[GL])?$/);
+            if (m) caps.push({ mw: parseInt(m[1], 10), pm: true, hours });
+        }
+    });
+    const cap = caps.length ? caps.reduce((a, b) => (b.mw > a.mw ? b : a)) : null;
+    const capHours = caps.reduce((s, c) => s + c.hours, 0);
+    if (cap != null && data.capacity_mw && cap.mw < data.capacity_mw) {
+        // Historical observation, dated by the constraint window — not a prediction: the cap
+        // bound output during the reported months. Its status may have changed since.
+        return '<b>Historical binding exposure' + through +
+            'this unit\u2019s own output caps (hold points or limits named for it) bound output near ' +
+            (cap.pm ? '\u00b1' : '') + cap.mw + ' MW (' + capHours.toFixed(1) + 'h bound) vs ' +
+            data.capacity_mw + ' MW nameplate during the reported window. ' +
+            'Full-nameplate output was not reachable while they bound.';
+    }
+    if (ownHours > 0) {
+        return '<b>Own-unit constraints' + through +
+            own.length + ' constraint' + (own.length > 1 ? 's' : '') +
+            ' named this unit directly (' + ownHours.toFixed(1) + 'h bound), including commissioning/non-conformance limits and unit caps.';
+    }
+    const top = tc[0];
+    const desc = (top.description || '').replace(/^[A-Za-z]+=\s*/, '');
+    return '<b>Most binding constraint' + through + esc(desc) + ' (' + (top.total_hours || 0).toFixed(1) +
+        'h bound). No constraint in this list caps this unit by its DUID or station name, so this reads as network context.';
+}
+
 // Inject (or update) a period label span next to the chart panel's <h3> title
 function setPeriodLabel(chartId, months) {
     const chartEl = document.getElementById(chartId);
@@ -2574,43 +2655,13 @@ function renderCharts(data) {
         // human-readable classification + description live in the hover only.
         const constraintLabel = (c) => c.id;
 
-        // S3-03: own-unit matching via shared member-list helpers (see
-        // constraintMemberDuids above) — never an empty-string substring match.
-        const referencesOwnUnit = (id) => constraintReferencesOwnUnit(data, id);
-
-        // Credit-relevant summary: own-unit dispatch limits first, then system context
+        // Credit-relevant summary: own-unit dispatch limits first, then system context.
+        // The summary, the table and the CSV share constraintClass / constraintIsOwn (S3-03:
+        // member-list DUID matching, never an empty-string substring match; plus unit caps
+        // named for the station).
         const summaryBox = document.getElementById('constraintSummaryBox');
         if (summaryBox) {
-            const own = tc.filter(c => referencesOwnUnit(c.id));
-            const ownHours = own.reduce((s, c) => s + c.total_hours, 0);
-            let caps = [];
-            own.forEach(c => {
-                if (c.id.startsWith('C_')) {
-                    const m = c.id.match(/_(\d+)(?:_[GL])?$/);
-                    if (m) caps.push(parseInt(m[1], 10));
-                }
-            });
-            const cap = caps.length ? Math.max(...caps) : null;
-            let html = '';
-            if (cap != null && data.capacity_mw && cap < data.capacity_mw) {
-                // Historical observation, dated by the constraint window — not a
-                // prediction: the hold-point cap bound output during the reported
-                // months. Commissioning status may have changed since.
-                html = '<b>Historical binding exposure (through ' + (constraintWindowLabel(data) || 'reported window') + '):</b> ' +
-                    'this unit\u2019s own hold-point constraints bound output near \u00b1' + cap +
-                    ' MW (' + ownHours.toFixed(1) + 'h bound) vs ' + data.capacity_mw + ' MW nameplate during the reported window. ' +
-                    'Full-nameplate output was not reachable in those months.';
-            } else if (ownHours > 0) {
-                html = '<b>Own-unit constraints (through ' + (constraintWindowLabel(data) || 'reported window') + '):</b> ' +
-                    own.length + ' constraint' + (own.length > 1 ? 's' : '') +
-                    ' referenced this unit directly (' + ownHours.toFixed(1) + 'h bound), including commissioning/non-conformance limits.';
-            } else {
-                const top = tc[0];
-                const desc = (top.description || '').replace(/^[A-Za-z]+=\s*/, '');
-                html = '<b>Most binding system constraint (through ' + (constraintWindowLabel(data) || 'reported window') + '):</b> ' +
-                    desc + ' (' + top.total_hours.toFixed(1) +
-                    'h bound) \u2014 network context rather than a unit-specific limit.';
-            }
+            let html = constraintSummaryHTML(data, constraintWindowLabel(data));
             const lagMonth = constraintLagMonth(constraintsAsof, data);
             if (lagMonth) {
                 html = '<span class="pill pill-warn mr-1.5 align-middle" data-constraints-lag><span class="badge-dot"></span>' +
@@ -2625,10 +2676,7 @@ function renderCharts(data) {
         // Ranked table (was a bar chart): the descriptions are prose the bar chart could only put in
         // a hover. Hours carry an inline bar coloured by class; the class is also a word (badge).
         const CLASS_TOKEN = { 'Own unit': 'accent', 'Commissioning': 'warn', 'Non-conformance': 'bad', 'System': 'neutral' };
-        const classify = c => referencesOwnUnit(c.id) ? 'Own unit'
-            : c.id.startsWith('C_') ? 'Commissioning'
-            : c.id.startsWith('NC') ? 'Non-conformance'
-            : 'System';
+        const classify = c => constraintClass(data, c);
         const maxHours = Math.max(...tc.map(c => c.total_hours || 0), 1);
         const rows = tc.map(c => {
             const cls = classify(c);
@@ -3238,10 +3286,8 @@ function buildConstraintRows(data) {
     return c.top_constraints.map(x => ({
         'Constraint ID': x.id,
         // S3-03: explicit member-list matching (station docs carry `duids`,
-        // unit docs a single `duid`); absent/empty DUIDs match nothing.
-        'Classification': constraintReferencesOwnUnit(data, x.id) ? 'Own unit'
-            : x.id.startsWith('C_') ? 'Commissioning'
-            : x.id.startsWith('NC') ? 'Non-conformance' : 'System',
+        // unit docs a single `duid`); absent/empty DUIDs match nothing. Same class as the table.
+        'Classification': constraintClass(data, x),
         'Description': x.description || '',
         'Hours Bound': x.total_hours,
     }));
