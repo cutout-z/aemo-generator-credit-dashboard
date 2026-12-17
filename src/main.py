@@ -930,6 +930,39 @@ def _factor_source_status_map(lanes: list[LaneRun]) -> dict:
     }
 
 
+def apply_capacity_overrides_to_history(
+    all_monthly: pd.DataFrame, all_daily: pd.DataFrame, overrides: dict[str, float]
+) -> int:
+    """Re-derive monthly and daily CF for the override DUIDs, in place.
+
+    Monthly CF is generation / (capacity x hours in the month), daily CF is
+    generation / (capacity x 24). Idempotent: re-deriving CF from stored
+    generation and the override value yields identical numbers every run, so
+    settled-history invariants hold. Returns the number of rows corrected.
+    """
+    from calendar import monthrange
+
+    corrected_rows = 0
+    for duid, new_cap in overrides.items():
+        m_mask = all_monthly["duid"] == duid
+        if m_mask.any():
+            hours = all_monthly.loc[m_mask, "month"].map(
+                lambda lbl: monthrange(int(lbl[:4]), int(lbl[5:]))[1] * 24
+            )
+            all_monthly.loc[m_mask, "capacity_factor"] = (
+                all_monthly.loc[m_mask, "generation_mwh"] / (new_cap * hours)
+            ).round(4)
+            corrected_rows += int(m_mask.sum())
+        if not all_daily.empty:
+            d_mask = all_daily["duid"] == duid
+            if d_mask.any():
+                all_daily.loc[d_mask, "daily_capacity_factor"] = (
+                    all_daily.loc[d_mask, "daily_generation_mwh"] / (new_cap * 24)
+                ).round(4)
+                corrected_rows += int(d_mask.sum())
+    return corrected_rows
+
+
 def main():
     parser = argparse.ArgumentParser(description="AEMO Generator Credit Dashboard pipeline")
     parser.add_argument("--full-refresh", action="store_true", help="Re-download all data (5 years)")
@@ -1273,30 +1306,11 @@ def main():
         logger.warning(f"No constraint data this run; keeping the cached aggregates ({len(all_constraints)} rows)")
 
     # Step 3b-fix: apply capacity overrides retroactively so retained history
-    # (monthly + daily CF) is consistent with corrected registration. This is
-    # idempotent: re-deriving CF from stored generation and the override value
-    # yields identical numbers every run, so settled-history invariants hold.
+    # (monthly + daily CF) is consistent with corrected registration.
     if not all_monthly.empty and config.CAPACITY_OVERRIDES:
-        from calendar import monthrange as _monthrange
-
-        corrected_rows = 0
-        for _duid, _new_cap in config.CAPACITY_OVERRIDES.items():
-            m_mask = all_monthly["duid"] == _duid
-            if m_mask.any():
-                _hours = all_monthly.loc[m_mask, "month"].map(
-                    lambda lbl: _monthrange(int(lbl[:4]), int(lbl[5:]))[1] * 24
-                )
-                all_monthly.loc[m_mask, "capacity_factor"] = (
-                    all_monthly.loc[m_mask, "generation_mwh"] / (_new_cap * _hours)
-                ).round(4)
-                corrected_rows += int(m_mask.sum())
-            if not all_daily.empty:
-                d_mask = all_daily["duid"] == _duid
-                if d_mask.any():
-                    all_daily.loc[d_mask, "daily_capacity_factor"] = (
-                        all_daily.loc[d_mask, "daily_generation_mwh"] / (_new_cap * 24)
-                    ).round(4)
-                    corrected_rows += int(d_mask.sum())
+        corrected_rows = apply_capacity_overrides_to_history(
+            all_monthly, all_daily, config.CAPACITY_OVERRIDES
+        )
         if corrected_rows:
             logger.info(
                 "Capacity overrides applied retroactively to %d aggregate rows",
@@ -1603,6 +1617,10 @@ def main():
         outputs={
             "generator_files": int(count),
             "processed_cache_snapshot": not args.no_processed_cache_snapshot,
+            # Newest month of the monthly figures: the page's "Data to <month>" line.
+            "data_through_month": (
+                str(all_monthly["month"].dropna().astype(str).max()) if not all_monthly.empty else None
+            ),
         },
         started_utc=_run_started_utc,
     )

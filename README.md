@@ -336,9 +336,12 @@ Generators that have been physically uprated but whose registration data was nev
 | DUID | Registered MW | Override MW | Reason |
 |------|--------------|-------------|--------|
 | HUMENSW | 29 | 58 | Both Hume NSW units dispatch under one DUID; registered at single-unit capacity |
+| HUMEV | 29 | 58 | Hume's output switches between its NSW and VIC DUIDs; AEMO dispatched HUMEV at 40 MW in Nov 2026 |
 | LOYYB1 | 500 | 580 | Loy Yang B Unit 1 uprated; AEMO constraint `#LOYYB1_E1` caps at 580 MW |
 | LOYYB2 | 500 | 580 | Loy Yang B Unit 2 uprated; peak SCADA consistently ~585 MW |
 | BARRON-1/2 | 21 | 33.2 | Capacity corrected; retroactive history fix applied (peak SCADA consistently above registered capacity) |
+
+HUMENSW and HUMEV each carry Hume's 58 MW station total, because either DUID can carry the whole station's output. Each one's own page and capacity factor are right, but they are one station counted twice: a portfolio holding both counts 116 MW, so its capacity reads high and its capacity factor low, and the page's portfolio view says so.
 
 The pipeline runs an automated audit (`src/audit_cf.py`) after each aggregation that flags DUIDs with CF > 1.0 in three or more months, reporting whether they are already overridden or need investigation.
 

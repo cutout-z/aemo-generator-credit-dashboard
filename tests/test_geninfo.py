@@ -660,6 +660,48 @@ class TestLane:
         assert "republished" in refetched.note
         assert calls["fetch"] == 1
 
+    def test_artifact_put_back_by_a_failed_run_is_republished(self, tmp_path, monkeypatch):
+        # Run 1 publishes July. Run 2 fetches October, then a later stage
+        # fails and run-update.sh puts docs/data back: gen_info.json is July
+        # again while data/ holds the October snapshot. Run 3 must not read
+        # "rev unchanged" as "nothing to publish".
+        data_dir, docs_dir = tmp_path / "data", tmp_path / "docs" / "data"
+        artifact = docs_dir / geninfo.ARTIFACT_FILENAME
+        _install_fake_source(monkeypatch, tmp_path)
+        run_geninfo_lane(data_dir, docs_dir, today=date(2026, 9, 19))
+        july = artifact.read_text()
+
+        oct_url = (
+            geninfo.GENINFO_MEDIA_BASE + "/2026/nem-generation-information-oct-2026.xlsx"
+            "?rev=0c7c0c7c0c7c0c7c0c7c0c7c0c7c0c7c&sc_lang=en"
+        )
+        _install_fake_source(monkeypatch, tmp_path, edition="2026-10", url=oct_url)
+        run_geninfo_lane(data_dir, docs_dir, today=date(2026, 12, 15))
+        assert json.loads(artifact.read_text())["edition"] == "2026-10"
+        artifact.write_text(july)  # the failed run's restore
+
+        def _boom(url, dest):
+            raise AssertionError("the stored snapshot is enough; no download")
+
+        monkeypatch.setattr(geninfo, "fetch_xlsx", _boom)
+        again = run_geninfo_lane(data_dir, docs_dir, today=date(2026, 12, 16))
+        assert again.fetched is False
+        assert "republished" in again.note
+        published = json.loads(artifact.read_text())
+        assert published["edition"] == "2026-10"
+        assert published["previous_edition"] == "2026-07"
+        assert published["diff"]["compared_to_edition"] == "2026-07"
+        assert published["rows"] == 2
+
+        # A missing artifact is republished the same way; a current one is left alone.
+        artifact.unlink()
+        run_geninfo_lane(data_dir, docs_dir, today=date(2026, 12, 17))
+        assert json.loads(artifact.read_text())["edition"] == "2026-10"
+        current = artifact.read_text()
+        unchanged = run_geninfo_lane(data_dir, docs_dir, today=date(2026, 12, 18))
+        assert "republished" not in unchanged.note
+        assert artifact.read_text() == current
+
     def test_parse_failure_retains_previous_snapshot(self, tmp_path, monkeypatch):
         data_dir, docs_dir = tmp_path / "data", tmp_path / "docs" / "data"
         _install_fake_source(monkeypatch, tmp_path)
