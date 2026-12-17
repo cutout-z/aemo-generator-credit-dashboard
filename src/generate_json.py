@@ -22,6 +22,7 @@ from .aggregate import (
     MLF_STATUS_PRIOR_CARRY,
     MLF_STATUS_UNKNOWN,
 )
+from .peers import write_peers
 
 logger = logging.getLogger(__name__)
 
@@ -790,6 +791,11 @@ def generate_all(
     logger.info(f"Wrote {station_count} station aggregate files")
 
     prune_orphan_files(gen_dir, written, market=market)
+
+    # Peer percentiles for the KPI row, from the unit files just written. A metadata-only run
+    # writes files without monthly data, so it leaves the last peers file alone.
+    if monthly_aggregates is not None and not monthly_aggregates.empty:
+        write_peers(gen_dir, docs_dir, market=market)
     return count
 
 

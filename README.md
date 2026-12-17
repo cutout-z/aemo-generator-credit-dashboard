@@ -65,6 +65,7 @@ All metrics are computed at monthly granularity from 5-minute interval data.
 | **Captured Price (AUD/MWh)** | `sum(SCADAVALUE × RRP) / sum(SCADAVALUE)` | Volume-weighted average price received when actually generating. |
 | **Avg Regional RRP (AUD/MWh)** | `mean(RRP)` over the intervals the unit reported SCADA | The regional time-weighted average for a unit that reports every interval; a unit with gaps is compared with its own intervals only (Aug 2026: 116 of 122 NSW units at $75.71, ERB02 $72.14). A station or portfolio weights each member's average by that member's generation, the weights its captured price uses (`avg_rrp_weighting: generation`); a month with no generation has none. |
 | **Price Capture Ratio** | `Captured_Price / Avg_RRP` | >1.0 = captures premium prices. <1.0 = captures below-average prices (common for solar). |
+| **Peer percentile** | share of peers below the unit, ties counted half | Peers are units of the same fuel in the same region, or NEM-wide when the region has fewer than 5 others, over the 12 months most unit files end at; a unit counts only with all 12 months of generation, capacity factor and revenue published. Generation is the window total, revenue is per registered MW, capacity factor the mean of the monthly values, MLF the latest final (same year only). Fuel is the Registration List's category, so Fossil puts coal units and gas peakers together. |
 | **Price Distribution** | Generation-weighted histogram across 22 bins | `< -100`, then $10 bins from −100 to 100, then `> 100` AUD/MWh (`config.PRICE_BINS`); per-bin MWh are published alongside the shares. |
 | **LGC Eligibility** | `fuel_type in {Solar, Wind, Hydro, Other Renewable}` | For eligible generators, 1 MWh ≈ 1 LGC created. Volume only, no revenue estimation. |
 
@@ -175,9 +176,9 @@ A single-page static site built with vanilla HTML/CSS/JS and [Plotly.js](https:/
 - **URL hashing**: Bookmark any generator directly (e.g. `#CLRKCWF1`)
 
 ### Panels (as on the page)
-1. **KPI row** — generation, spot energy revenue (MLF × DLF where published), capacity factor, latest MLF
+1. **KPI row** — generation, spot energy revenue (MLF × DLF where published), capacity factor, latest MLF; under each, the change on the same months a year earlier (units, and stations whose members all reported in both years) and the unit's percentile among peers (`peers.json`)
 2. **Generation** — monthly MWh, annotated with LGC equivalence for eligible renewables
-3. **Capacity Factor** — monthly, with a 25% reference line and a 12-month average
+3. **Capacity Factor** — monthly, with the peers' median line (units only, when `peers.json` is published) and a 12-month average
 4. **Curtailment Proxy** — solar/wind only
 5. **Estimated Economic Curtailment** — solar/wind only
 6. **Price Capture** — captured price vs the regional average over the unit's reporting intervals
@@ -253,7 +254,7 @@ The daily lane enforces systematic quality gates — a failure stops the run and
 - **Freshness guards**: the pipeline hard-fails if the latest monthly aggregate is older than 75 days or the latest daily data older than 75 days (AEMO's monthly archive lands 12–28 days after month end, so the newest month can be ~59 days old just before the next one; both limits leave about two weeks for a late archive); the manifest records the actual ages, and a Mac-side alert (via autopull) flags staleness
 - **Optional-source retention (S3-08)**: FCAS/offer factor lanes are optional — when one fails or delivers nothing new, the pipeline retains the last-known-good factor history from its cache (blocks keep their as-of month and are stamped `source_status: "retained_stale"` in the published generator JSONs) instead of erasing populated panels from an otherwise-successful run
 - **Factor-block continuity guard**: publication is rejected outright when a populated `fcas_participation`/`offers`/`offer_curve` block would vanish without a documented reason (a cleanly-run source may attest a unit genuinely has no offers; a degraded/errored/skipped lane may not)
-- **Run-status manifest**: every publish writes `docs/data/run_status.json` — a machine-readable record of each source lane's status/coverage/as-of/error (including the market-spread and constraint lanes) plus the freshness-guard results and data ages. The Mac-side autopull staleness check reads it, so a degraded optional source alerts through the existing operator-status channel instead of hiding behind fresh core data
+- **Run-status manifest**: every publish writes `docs/data/run_status.json` — a machine-readable record of each source lane's status/coverage/as-of/error (including the market-spread and constraint lanes) plus the freshness-guard results, data ages and what the run wrote (`outputs.peers_file` is what tells the page that `peers.json` exists, so an unpublished file costs no request). The Mac-side autopull staleness check reads it, so a degraded optional source alerts through the existing operator-status channel instead of hiding behind fresh core data
 - **Fuel-aware daily capacity-factor bounds**: daily CF is checked against hard bounds — hydro 1.25, non-hydro 1.10 — a breach fails the run
 - **Monthly CF > 1.0 audit**: `src/audit_cf.py` lists units needing investigation; the current list covers TAS/NSW hydro peakers KAREEYA1–4, POAT110 and FISHER, plus gas units BW02, OSB-AG and QPS3 under review
 - **BARRON correction**: BARRON-1/2 capacity corrected 21 → 33.2 MW with a retroactive history fix (see below)
@@ -281,6 +282,7 @@ The daily lane enforces systematic quality gates — a failure stops the run and
 │   ├── fcas_factor.py          # FCAS participation factors
 │   ├── market_factors.py       # Regional daily price spreads + quarterly rollup
 │   ├── generate_json.py        # Unit/station JSON, index, curtailment_by_fy.csv
+│   ├── peers.py                # peers.json: unit percentiles among same-fuel peers
 │   ├── generate_market_json.py # market_daily.json
 │   ├── geninfo.py              # AEMO Generation Information lane
 │   ├── network_outages.py      # MMSDM network outage lane
@@ -297,6 +299,7 @@ The daily lane enforces systematic quality gates — a failure stops the run and
 │       ├── index.json          # Generator + station search index
 │       ├── market_daily.json   # Market-level daily price-spread series (by duration) + quarterly rollup
 │       ├── run_status.json     # Run manifest (lane status, as-of, data ages)
+│       ├── peers.json          # Unit percentiles among same-fuel peers, 12-month window (src/peers.py)
 │       ├── generators/         # Per-generator and per-station JSON files (only those in index.json)
 │       └── processed-cache/    # Compact settled-history cache snapshot
 ├── data/                       # Local cache (gitignored)

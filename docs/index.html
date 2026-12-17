@@ -418,7 +418,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">CF = MWh_actual / (MW_nameplate × hours_in_month)</div>
-                        Ratio of actual output to theoretical maximum. Dashed line at 25% as a reference benchmark. MW_nameplate is the registered capacity in AEMO’s Registration List; when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it.
+                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same fuel in its region (NEM-wide when the region has fewer than 5 others) with all 12 months published. A station or portfolio has no peer line. MW_nameplate is the registered capacity in AEMO’s Registration List; when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it.
                         <div class="tooltip-caveat">Low CF may reflect weather, curtailment, outages, or commissioning ramp-up.</div>
                     </div>
                 </div>
@@ -715,6 +715,7 @@ syncThemeToggle();
 
 // ─── Init ──────────────────────────────────────────────────────────────
 async function init() {
+    loadPeers();
     try {
         const resp = await fetch('data/index.json');
         generators = await resp.json();
@@ -1286,12 +1287,17 @@ function renderKPIs(data) {
         setKPI('kpiMLF', KPI_DASH, 'No MLF published for this unit');
     }
 
+    const ctx = kpiContextHTML(data, peersData);
+    for (const id of ['kpiGen', 'kpiRev', 'kpiCF', 'kpiMLF']) {
+        if (ctx[id]) document.getElementById(id + 'Sub').insertAdjacentHTML('beforeend', ctx[id]);
+    }
+
     row.hidden = false;
     foot.textContent = (n === 1
             ? `Figures cover the one published month, ${fmtMonthLong(m.months[start])}`
             : `Figures cover the last ${n} published months, ${fmtMonthLong(m.months[start])} – ${fmtMonthLong(m.months[total - 1])}`) +
         (total < KPI_WINDOW ? ' (all the data there is for this unit)' : '') +
-        '. The period control below does not change them.';
+        '. The period control below does not change them.' + ctx.foot;
     foot.hidden = false;
 }
 
@@ -1360,6 +1366,7 @@ async function selectGenerator(duid) {
             throw new Error(`HTTP ${resp.status} loading data for ${duid}`);
         }
         const data = await resp.json();
+        await loadPeers();
         if (token !== selectionToken) return; // superseded while in flight
         renderCharts(data);
         renderKPIs(data);
@@ -1964,6 +1971,126 @@ function capacityHTML(gen) {
     return html;
 }
 
+// Peer comparison (credit-20261217-50). docs/data/peers.json, written by src/peers.py, ranks each
+// unit among units of the same fuel in its region, or NEM-wide when the region has fewer than 5
+// others, over the 12 months most unit files end at; only units with all 12 months published
+// count. Until the lane publishes the file the page shows no rank and no peer line: run_status.json
+// says when a run wrote it (outputs.peers_file), so an unpublished file costs no request.
+let peersData = null;
+let peersReady = null;
+function loadPeers() {
+    if (!peersReady) {
+        peersReady = fetch('data/run_status.json')
+            .then(r => (r.ok ? r.json() : null))
+            .then(m => (m && m.outputs && m.outputs.peers_file ? fetch('data/peers.json') : null))
+            .then(r => (r && r.ok ? r.json() : null))
+            .catch(() => null)
+            .then(d => { peersData = d && d.units ? d : null; return peersData; });
+    }
+    return peersReady;
+}
+
+// This unit's peer entry, only when its own KPI window is the peers' window.
+function peerFor(data, peers) {
+    if (!peers || !peers.units || !peers.window || !data || data.type || !data.duid) return null;
+    const months = data.monthly && data.monthly.months;
+    if (!months || !months.length || months[months.length - 1] !== peers.window.end) return null;
+    return peers.units[data.duid] || null;
+}
+
+function ordinal(n) {
+    const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
+    return n + s;
+}
+
+function peerRankText(pct, n, peer) {
+    const rank = pct <= 0 ? 'Lowest' : pct >= 100 ? 'Highest' : ordinal(pct) + ' percentile';
+    const scope = peer.scope === 'NEM' ? 'NEM-wide' : peer.scope;
+    return rank + ' · ' + n + ' ' + scope + ' ' + String(peer.fuel || '').toLowerCase() + ' peers';
+}
+
+function monthShift(mo, delta) {
+    const y = parseInt(mo.slice(0, 4), 10), m = parseInt(mo.slice(5, 7), 10) - 1 + delta;
+    const yy = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12 + 1;
+    return yy + '-' + String(mm).padStart(2, '0');
+}
+
+// Change against the same months a year earlier, from the unit's own monthly data, only when every
+// month of both 12-month windows is published, so a part year is never compared with a full one.
+// Revenue uses one basis for both years: MLF x DLF when every month has it, else MLF only.
+function yoyContext(data) {
+    const m = data && data.monthly;
+    if (!m || !m.months || m.months.length < KPI_WINDOW) return null;
+    const idx = {};
+    m.months.forEach((mo, i) => { idx[mo] = i; });
+    const cur = m.months.slice(m.months.length - KPI_WINDOW);
+    const prev = cur.map(mo => monthShift(mo, -12));
+    if (prev.some(mo => !(mo in idx))) return null;
+    const ok = v => v != null && !isNaN(v);
+    const pick = (key, months) => months.map(mo => (m[key] || [])[idx[mo]]);
+    const total = arr => (arr.every(ok) ? arr.reduce((a, b) => a + b, 0) : null);
+    // A station compares only when the same members reported in all 24 months (its capacity basis
+    // counts every reporting member), so a unit joining is not read as growth. A portfolio's basis
+    // leaves batteries out and cannot show one joining, so a portfolio gets no change line.
+    if (data.type === 'portfolio') return null;
+    if (data.type) {
+        const basis = pick('capacity_basis_mw', cur.concat(prev));
+        if (!basis.every(ok) || basis.some(b => b !== basis[0])) return null;
+    }
+    const out = { from: prev[0], to: prev[prev.length - 1] };
+    const g0 = total(pick('generation_mwh', prev)), g1 = total(pick('generation_mwh', cur));
+    if (g0 != null && g1 != null && g0 > 0) out.generation = g1 / g0 - 1;
+    const revKey = pick('revenue_loss_adjusted_aud', cur.concat(prev)).every(ok) ? 'revenue_loss_adjusted_aud' : 'revenue_aud';
+    const r0 = total(pick(revKey, prev)), r1 = total(pick(revKey, cur));
+    if (r0 != null && r1 != null && r0 > 0) out.revenue = r1 / r0 - 1;
+    const c0 = total(pick('capacity_factor', prev)), c1 = total(pick('capacity_factor', cur));
+    if (c0 != null && c1 != null) out.capacity_factor = (c1 - c0) / KPI_WINDOW;
+    return out;
+}
+
+function signed(v, digits) {
+    const s = Math.abs(v).toFixed(digits);
+    return (Number(s) === 0 ? '' : v > 0 ? '+' : '−') + s;
+}
+
+// The peer and year-on-year lines under each KPI, and the basis for the foot.
+function kpiContextHTML(data, peers) {
+    const out = { kpiGen: '', kpiRev: '', kpiCF: '', kpiMLF: '', foot: '' };
+    const line = (attr, text) => '<div class="num mt-1 text-muted" ' + attr + '>' + esc(text) + '</div>';
+    const yoy = yoyContext(data);
+    if (yoy) {
+        const tail = ' vs same months last year';
+        if (yoy.generation != null) out.kpiGen += line('data-yoy', signed(yoy.generation * 100, 1) + '%' + tail);
+        if (yoy.revenue != null) out.kpiRev += line('data-yoy', signed(yoy.revenue * 100, 1) + '%' + tail);
+        if (yoy.capacity_factor != null) out.kpiCF += line('data-yoy', signed(yoy.capacity_factor * 100, 1) + ' pts' + tail);
+    }
+    const mlf = data && !data.type && data.mlf;
+    if (mlf && mlf.values && mlf.values.length > 1) {
+        const i = mlf.values.length - 1;
+        if (mlf.values[i] != null && mlf.values[i - 1] != null) {
+            out.kpiMLF += line('data-yoy', signed(mlf.values[i] - mlf.values[i - 1], 4) + ' vs ' + mlf.years[i - 1]);
+        }
+    }
+    if (!peers || !data || data.type || !data.duid) return out;
+    const p = peerFor(data, peers);
+    const win = fmtMonthLong(peers.window.start) + ' – ' + fmtMonthLong(peers.window.end);
+    if (!p) {
+        out.foot = ' No peer percentile for this unit: ranks need all 12 months of ' + win +
+            ' published and at least ' + (peers.min_peers || 5) + ' other units of its fuel.';
+        return out;
+    }
+    const pct = p.pct || {};
+    if (pct.generation != null) out.kpiGen += line('data-peer', peerRankText(pct.generation, p.n, p));
+    if (pct.revenue_per_mw != null) out.kpiRev += line('data-peer', 'Per MW: ' + peerRankText(pct.revenue_per_mw, p.n, p));
+    if (pct.capacity_factor != null) out.kpiCF += line('data-peer', peerRankText(pct.capacity_factor, p.n, p));
+    if (pct.mlf != null) out.kpiMLF += line('data-peer', peerRankText(pct.mlf, p.n_mlf || p.n, p));
+    out.foot = ' Percentiles rank this unit among units of the same fuel in ' +
+        (p.scope === 'NEM' ? 'the NEM (its region has fewer than ' + (peers.min_peers || 5) + ' others)' : 'its region') +
+        ' with all 12 months of ' + win + ' published; revenue is ranked per registered MW, MLF on ' +
+        (peers.mlf_fy || 'the latest') + ' finals.';
+    return out;
+}
+
 // The price-capture chart's average line: a unit's own intervals, or for a station or portfolio
 // the members' averages weighted by generation, the weights of its captured price (credit-20261217-35).
 function avgRrpLabel(monthly) {
@@ -2185,18 +2312,20 @@ function renderCharts(data) {
         }), PLOTLY_CONFIG);
     }
 
-    // Capacity factor, with the 25% benchmark labelled where it is drawn
+    // Capacity factor, with the peers' median labelled where it is drawn (credit-20261217-50): a
+    // fixed 25% line said nothing for a battery or a peaker. No peers file or no rank: no line.
     if (monthly && monthly.capacity_factor && monthly.capacity_factor.some(v => v != null)) {
         const cfTraces = [monthLine(monthly.capacity_factor, 'Capacity factor', C('info'), '.1%')];
         const cfRolling = makeRollingTrace(fmtMonths, 'capacity_factor', '.1%');
         if (cfRolling) cfTraces.push(cfRolling);
-        const bench = referenceLine(0.25, '25% benchmark');
+        const peer = peerFor(data, peersData);
+        const bench = peer ? referenceLine(peer.median_cf, 'Peer median ' + (peer.median_cf * 100).toFixed(1) + '%') : null;
         Plotly.newPlot('chartCapacity', cfTraces, chartLayout({
             height: H.lg,
             xaxis: monthAxis(fmtMonths, 'chartCapacity'),
             yaxis: { title: { text: 'Capacity factor' }, tickformat: '.0%', rangemode: 'tozero' },
-            shapes: [bench.shape],
-            annotations: [bench.annotation],
+            shapes: bench ? [bench.shape] : [],
+            annotations: bench ? [bench.annotation] : [],
             showlegend: withLegend(cfTraces),
         }), PLOTLY_CONFIG);
     }

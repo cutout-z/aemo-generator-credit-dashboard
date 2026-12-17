@@ -28,6 +28,7 @@ from .download_scada import fetch_dispatchload_month, fetch_scada_month, heal_di
 from .fetch_mlf import fetch_mlf_data
 from .audit_cf import audit_capacity_factors, log_audit_results
 from .generate_json import generate_all
+from .peers import ARTIFACT_FILENAME as PEERS_FILENAME
 from .lineage import merge_lineage_daily, merge_lineage_monthly, with_predecessor_units
 from .processed_cache import publish_processed_cache, restore_processed_cache
 from .market_factors import (
@@ -1603,6 +1604,8 @@ def main():
         outputs={
             "generator_files": int(count),
             "processed_cache_snapshot": not args.no_processed_cache_snapshot,
+            # The page asks for peers.json only when this says a run has written it.
+            "peers_file": (docs_data_dir / PEERS_FILENAME).exists(),
         },
         started_utc=_run_started_utc,
     )

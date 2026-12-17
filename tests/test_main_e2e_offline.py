@@ -231,5 +231,8 @@ def test_market_and_manifest_outputs(pipeline_run):
     from src.run_status import validate_manifest
     assert validate_manifest(manifest) == []
     assert manifest["outputs"]["generator_files"] == len(DUIDS)
+    # Two units rank nobody, so no peers file, and the manifest must not send the page looking for one.
+    assert not (docs_dir / "peers.json").exists()
+    assert manifest["outputs"]["peers_file"] is False
     expected = FIXED_NOW - pd.Timedelta(days=20)
     assert _month() == (expected.year, expected.month)
