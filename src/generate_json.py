@@ -163,6 +163,23 @@ def _add_daily_coverage(daily_doc: dict, daily_rows: pd.DataFrame) -> None:
         ]
 
 
+def _capacity_override(row) -> dict | None:
+    """Marker for a unit whose capacity is this project's correction, not the List's.
+
+    CAPACITY_OVERRIDES (src/config.py) replaces a stale or unit-level registration
+    (HUMENSW 29 -> 58 MW, LOYYB1/2 500 -> 580 MW). The page must not call that
+    figure the Registration List's, nor compare it with Gen Info as if it were:
+    the override is the gap. Carries the List's own figure when the metadata
+    cache has it (REGISTRATION_CAPACITY_MW, from src/download_metadata.py).
+    """
+    duid = _text(row.get("DUID", ""))
+    if duid not in config.CAPACITY_OVERRIDES:
+        return None
+    listed = row.get("REGISTRATION_CAPACITY_MW")
+    listed = round(float(listed), 1) if listed is not None and pd.notna(listed) else None
+    return {"source": "CAPACITY_OVERRIDES", "registration_list_mw": listed}
+
+
 def generate_index(
     generators: pd.DataFrame,
     output_dir: str | None = None,
@@ -192,6 +209,9 @@ def generate_index(
             "connection_point": _text(row.get("CONNECTION_POINT", "")),
             "market": _text(row.get("MARKET", market)),
         }
+        override = _capacity_override(row)
+        if override:
+            entry["capacity_override"] = override
         new_entries.append(entry)
 
     # Additive merge: load existing, remove this market's individual entries
@@ -258,6 +278,8 @@ def generate_generator_json(
         "market": metadata.get("market", "NEM"),
         "lgc_eligible": metadata.get("fuel_category", "") in config.LGC_ELIGIBLE_FUEL_TYPES,
     }
+    if metadata.get("capacity_override"):
+        doc["capacity_override"] = metadata["capacity_override"]
 
     # Monthly time-series (Phase 2+)
     if monthly_data is not None and not monthly_data.empty:
@@ -393,25 +415,43 @@ def generate_generator_json(
 
 _LIMIT_WEIGHT = re.compile(r"\(\s*Wt\s*=\s*[-\d.]+\s*\)", re.I)
 _LIMIT_OUTAGE = re.compile(r"^\s*Out\s*=", re.I)
-_LIMIT_RHS = re.compile(r"(?:<=|>=|=|<|>)\s*(-?\d+(?:\.\d+)?)")
+# The right-hand side of a constraint equation: "SBPS1B.ENERGY * 1 = 32 (Wt = 755)".
+_LIMIT_RHS = re.compile(r"(<=|>=|=)\s*(-?\d+(?:\.\d+)?)\s*(?:\(\s*Wt\b|$)", re.I)
 _LIMIT_MW = re.compile(r"(-?\d+(?:\.\d+)?)\s*(?:MW|%)", re.I)
 _LIMIT_ZERO = re.compile(r"\bto zero\b", re.I)
+_LIMIT_LOWER = re.compile(r"\b(?:lower limit|minimum|at least)\b", re.I)
 
 
 def _constraint_limit(description) -> tuple:
-    """The figures a constraint description limits to, as a sorted tuple.
+    """The limits a constraint description states, as a sorted tuple of (sense, figure).
 
-    A right-hand side ("SBPS1B.ENERGY * 1 = 32 (Wt = 755)" gives 32), a figure in
-    MW or % ("... wind farms to 750 MW"), or "to zero". The weight and an outage
-    list ("Out= 808 ...", a line number) are not limits. A rewording that keeps the
-    figures keeps the tuple; a new limit under the same ID changes it.
+    Two forms. An equation's right-hand side, with its sense: "VGP22G.ENERGY * 1
+    <= 5 (Wt = 360)" gives ("<=", 5.0), and "= 32" gives ("=", 32.0), so <= 50 and
+    >= 50 differ. Or prose: a figure in MW or % ("... wind farms to 750 MW",
+    "Limit 70% to Mt Emerald WF"), or "to zero", read as an upper limit ("<=") unless
+    the text says lower limit or minimum. A figure right after a comparison in the
+    prose is a condition, not the limit ("if Stan>=2", "NQLD>350"), and so are bare
+    unit counts; the weight and an outage list ("Out= 808 ...", a line number) are
+    neither. A rewording that keeps the limits keeps the tuple; a new limit under
+    the same ID changes it. Prose that lists conditional limits keeps every figure,
+    so its rewordings can split (Q_STR_7C0K_MEWF_16: "to 25%, 40%, 50%, 80%" and
+    "Limit 70% ... (80% if Haughton Syncon ON)").
     """
-    text = _LIMIT_OUTAGE.sub("", _LIMIT_WEIGHT.sub("", description or ""))
-    vals = {float(v) for v in _LIMIT_RHS.findall(text)}
-    vals |= {float(v) for v in _LIMIT_MW.findall(text)}
+    text = _LIMIT_OUTAGE.sub("", _LIMIT_WEIGHT.sub("", description or "")).strip()
+    found = set()
+    rhs = _LIMIT_RHS.search((description or "").strip())
+    if rhs and not _LIMIT_OUTAGE.match(description or ""):
+        found.add((rhs.group(1), float(rhs.group(2))))
+        return tuple(sorted(found))
+    sense = ">=" if _LIMIT_LOWER.search(text) else "<="
+    for m in _LIMIT_MW.finditer(text):
+        before = text[: m.start()].rstrip()
+        if before.endswith(("<", ">", "=")):
+            continue  # a condition ("flow > 350 MW"), not the limit
+        found.add((sense, float(m.group(1))))
     if _LIMIT_ZERO.search(text):
-        vals.add(0.0)
-    return tuple(sorted(vals))
+        found.add((sense, 0.0))
+    return tuple(sorted(found))
 
 
 def _add_constraints_doc(doc: dict, constraint_data: pd.DataFrame | None) -> None:
@@ -425,8 +465,9 @@ def _add_constraints_doc(doc: dict, constraint_data: pd.DataFrame | None) -> Non
     366.5 h (credit-20261217-16). AEMO also reuses an ID for a different limit
     (GPWFWST2 #GPWFWST2_E1: 216.7 h at <= 5 MW, 40.4 h at <= 126 MW), so rows
     whose limit figures differ stay apart, each with its own hours and
-    description. A month with no description joins the nearest described
-    month's limit.
+    description. A month with no description takes the limit of the last
+    described month before it, or of the first described month when none
+    comes before.
     """
     if constraint_data is not None and not constraint_data.empty:
         data = constraint_data.copy()
@@ -723,6 +764,9 @@ def generate_all(
             "connection_point": _text(row.get("CONNECTION_POINT", "")),
             "market": _text(row.get("MARKET", market)),
         }
+        override = _capacity_override(row)
+        if override:
+            metadata["capacity_override"] = override
 
         # Extract this generator's monthly data if available
         monthly = None
@@ -959,6 +1003,10 @@ def _generate_station_files(
         if len(fuel_mix) > 1:
             # Mixed station (hybrid): every member fuel with its registered MW.
             doc["fuel_mix"] = fuel_mix
+        corrected = [d for d in duids if d in config.CAPACITY_OVERRIDES]
+        if corrected:
+            # Its total includes a member's corrected capacity (_capacity_override).
+            doc["capacity_override"] = {"source": "CAPACITY_OVERRIDES", "duids": corrected}
 
         # Aggregate monthly data across DUIDs
         if monthly_aggregates is not None and not monthly_aggregates.empty:
@@ -1077,6 +1125,7 @@ def _generate_station_files(
             "type": "station",
             "duid_count": len(duids),
             "market": market,
+            **({"capacity_override": doc["capacity_override"]} if "capacity_override" in doc else {}),
         })
 
     # Append station entries to index.json (additive — only replace same-market stations)

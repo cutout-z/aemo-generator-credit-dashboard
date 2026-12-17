@@ -84,3 +84,65 @@ def test_registered_capacity_is_never_called_nameplate_beside_the_card():
     row = run(["revenueBasisNote", "buildInfoRows"], """buildInfoRows({duid: 'LIMBESS1', capacity_mw: 141})""")[0]
     assert row["Registered Capacity (MW)"] == 141
     assert "Nameplate (MW)" not in row
+
+
+# ─── Units this project corrects (src/config.py CAPACITY_OVERRIDES) ─────────
+# Their capacity_mw is our correction, not the Registration List's figure, so the line must
+# not call it registered, and Gen Info is compared with the List's own figure: the
+# correction itself is the gap (HUMENSW 58 vs Gen Info 29 read "Registered 2.00x Gen Info").
+
+def _override(listed):
+    return {"source": "CAPACITY_OVERRIDES", "registration_list_mw": listed}
+
+
+def test_humensw_correction_is_not_flagged_against_gen_info():
+    for listed in (29.0, None):  # the List's 29 MW, or unknown until the metadata refresh
+        html = _html({"duid": "HUMENSW", "capacity_mw": 58.0, "capacity_override": _override(listed),
+                      "gen_info": _gi(29.0)})
+        assert "data-capacity-gap" not in html, listed
+        assert "corrected" in html
+        assert 'registered</span>' not in html
+        assert "29 MW" in html and "Gen Info" in html  # still shown, just not compared with 58
+
+
+def test_loyyb1_is_not_called_580_mw_registered():
+    html = _html({"duid": "LOYYB1", "capacity_mw": 580.0, "capacity_override": _override(500.0),
+                  "gen_info": _gi(500.0)})
+    assert '580 MW <span class="text-faint">registered' not in html
+    assert '580 MW <span class="text-faint" data-capacity-corrected' in html
+    assert '500 MW <span class="text-faint">Registration List</span>' in html
+    assert "data-capacity-gap" not in html
+
+
+def test_corrected_unit_gap_is_on_the_list_basis():
+    x = run(FUNCS, f"capacityCrossCheck({json.dumps({'capacity_mw': 58.0, 'capacity_override': _override(20.0), 'gen_info': _gi(29.0)})})", PRELUDE)
+    assert x["reg"] == 20.0 and x["corrected"] is True and x["gap"] is True
+    html = _html({"capacity_mw": 58.0, "capacity_override": _override(20.0), "gen_info": _gi(29.0)})
+    assert "Registration List 0.69× Gen Info" in html
+    assert "every CF here would be" not in html  # CF divides by the correction, not the List
+
+
+def test_station_with_a_corrected_member_says_so():
+    station = {"type": "station", "capacity_mw": 1160.0,
+               "capacity_override": {"source": "CAPACITY_OVERRIDES", "duids": ["LOYYB1", "LOYYB2"]}}
+    html = _html(station)
+    assert "registered, with LOYYB1, LOYYB2 corrected" in html
+
+
+def test_export_names_the_correction():
+    rows = run(["revenueBasisNote", "buildInfoRows"], f"""[
+        buildInfoRows({json.dumps({'duid': 'LOYYB1', 'capacity_mw': 580, 'capacity_override': _override(500.0)})})[0],
+        buildInfoRows({json.dumps({'duid': 'BW01', 'capacity_mw': 660})})[0],
+    ]""")
+    assert rows[0]["Capacity Correction"] == "Corrected by this dashboard; Registration List 500 MW"
+    assert rows[1]["Capacity Correction"] == ""
+
+
+def test_cf_tooltip_states_the_station_and_portfolio_divisor():
+    # "for a station or portfolio, the sum over its units" was wrong (#49 review M5): a station
+    # divides by the members that reported that month (reporting_capacity), and a portfolio
+    # also leaves out batteries.
+    page = PAGE.read_text()
+    assert "the sum over its units" not in page
+    assert "A station divides each month’s output by the registered MW of the members that reported that month" in page
+    assert "a portfolio does the same and leaves out batteries" in page

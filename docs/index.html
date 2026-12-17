@@ -418,7 +418,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">CF = MWh_actual / (MW_registered × hours_in_month)</div>
-                        Ratio of actual output to theoretical maximum. Dashed line at 25% as a reference benchmark. MW_registered is the registered capacity (Reg Cap) in AEMO’s Registration List (for a station or portfolio, the sum over its units). On a unit’s page, when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
+                        Ratio of actual output to theoretical maximum. Dashed line at 25% as a reference benchmark. MW_registered is the registered capacity (Reg Cap) in AEMO’s Registration List, except for a few units where this dashboard corrects a stale or unit-level List figure; the capacity line says corrected and gives the List’s figure beside it. A station divides each month’s output by the registered MW of the members that reported that month; a portfolio does the same and leaves out batteries, whose files report discharge only. On a unit’s page, when AEMO’s Generation Information register differs from the List by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
                         <div class="tooltip-caveat">Low CF may reflect weather, curtailment, outages, or commissioning ramp-up.</div>
                     </div>
                 </div>
@@ -477,7 +477,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">Captured = Σ(MWh × RRP) / Σ(MWh)</div>
-                        Volume-weighted average price received vs. the simple average regional price over the intervals this unit reported SCADA. For a unit that reports every interval that is the regional time-weighted average; a unit with gaps (new, retiring or offline telemetry) is compared with its own intervals only. <span data-avg-rrp-basis></span> Ratio &lt; 1.0 means the generator captures below-average prices (common for solar due to price cannibalisation).
+                        Volume-weighted average price received vs. the regional average price. <span data-avg-rrp-basis></span> Ratio &lt; 1.0 means the generator captures below-average prices (common for solar due to price cannibalisation).
                     </div>
                 </div>
                 <div id="chartPriceCapture"><div class="placeholder">No data yet</div></div>
@@ -1482,8 +1482,10 @@ function renderPortfolioBuilder() {
         `<button type="button" class="btn btn-ghost btn-icon size-5 rounded" data-remove="${esc(g.duid)}" aria-label="Remove ${esc(g.duid)}">${ICON_REMOVE}</button>` +
         '</li>').join('');
     const mw = entries.reduce((a, g) => a + (Number(g.capacity_mw) || 0), 0);
+    const corrected = entries.filter(g => g.capacity_override).length;
     document.getElementById('portfolioCount').textContent = portfolioDraft.length
-        ? `${plural(portfolioDraft.length, 'unit')} · ${mw.toFixed(1)} MW registered`
+        ? `${plural(portfolioDraft.length, 'unit')} · ${mw.toFixed(1)} MW registered` +
+            (corrected ? ` (${corrected} corrected)` : '')
         : 'No units yet: search above and pick some';
     const empty = !portfolioDraft.length;
     for (const id of ['portfolioView', 'portfolioCopy', 'portfolioClear']) document.getElementById(id).disabled = empty;
@@ -1933,33 +1935,64 @@ function constraintLagMonth(asof, data) {
 // Registration List also carries a lower Max Cap, so it is not a double count
 // (LIMBESS1 registered 141 MW, Gen Info 50 MW). Show both and flag a gap of 20%
 // or more, with what CF would read on the other basis (credit-20261217-4).
+// A few units carry this project's correction instead (src/config.py
+// CAPACITY_OVERRIDES: HUMENSW 29 -> 58 MW, LOYYB1/2 500 -> 580 MW): the file marks
+// them (capacity_override), the line says corrected, and Gen Info is compared with
+// the List's own figure, since the correction itself is the gap.
 function capacityCrossCheck(gen) {
     const GAP = 1.2;
-    const reg = Number(gen && gen.capacity_mw);
+    const ov = gen && gen.capacity_override;
+    const reg = Number(ov ? ov.registration_list_mw : (gen && gen.capacity_mw));
     const units = (gen && gen.gen_info && Array.isArray(gen.gen_info.units)) ? gen.gen_info.units : [];
     const caps = units.map(u => u && u.capacity_mw).filter(v => typeof v === 'number' && isFinite(v));
     const genInfo = caps.reduce((a, v) => a + v, 0);
-    if (!(reg > 0) || !(genInfo > 0)) return null;
+    if (!(genInfo > 0)) return null;
+    if (!(reg > 0)) {
+        // A corrected unit whose List figure the file lacks (a cache from before the marker):
+        // show Gen Info, compare nothing.
+        return ov ? { reg: null, genInfo: Math.round(genInfo * 10) / 10, ratio: null, gap: false,
+                      edition: gen.gen_info.edition || null, corrected: true } : null;
+    }
     const ratio = reg / genInfo;
     return {
         reg, genInfo: Math.round(genInfo * 10) / 10, ratio,
         gap: ratio >= GAP || ratio <= 1 / GAP,
         edition: gen.gen_info.edition || null,
+        corrected: !!ov,
     };
 }
 
 function capacityHTML(gen) {
     if (!gen || !gen.capacity_mw) return 'N/A';
-    let html = esc(gen.capacity_mw) + ' MW <span class="text-faint">registered</span>';
+    const ov = gen.capacity_override;
+    let html;
+    if (ov) {
+        const title = Array.isArray(ov.duids)
+            ? 'The total includes corrected capacity for ' + ov.duids.join(', ') + ': this dashboard replaces a stale or unit-level Registration List figure.'
+            : 'This dashboard replaces the Registration List figure' +
+              (ov.registration_list_mw != null ? ' (' + ov.registration_list_mw + ' MW)' : '') +
+              ', which is stale or unit-level; capacity factor divides by the corrected ' + gen.capacity_mw + ' MW.';
+        html = esc(gen.capacity_mw) + ' MW <span class="text-faint" data-capacity-corrected title="' + esc(title) + '">' +
+            (Array.isArray(ov.duids) ? 'registered, with ' + esc(ov.duids.join(', ')) + ' corrected' : 'corrected') + '</span>';
+        if (ov.registration_list_mw != null) {
+            html += ' <span class="text-faint">·</span> ' + esc(ov.registration_list_mw) + ' MW <span class="text-faint">Registration List</span>';
+        }
+    } else {
+        html = esc(gen.capacity_mw) + ' MW <span class="text-faint">registered</span>';
+    }
     const x = capacityCrossCheck(gen);
     if (!x) return html;
     html += ' <span class="text-faint">·</span> ' + esc(x.genInfo) + ' MW <span class="text-faint">Gen Info</span>';
     if (x.gap) {
-        const title = 'Capacity factor divides by the registered ' + x.reg + ' MW. AEMO’s Generation Information register' +
-            (x.edition ? ' (' + x.edition + ')' : '') + ' gives ' + x.genInfo + ' MW, so on that basis every CF here would be ' +
-            x.ratio.toFixed(2) + '× as high.';
-        html += ' <span class="pill pill-warn ml-1.5" data-capacity-gap title="' + esc(title) + '">Registered ' +
-            x.ratio.toFixed(2) + '× Gen Info</span>';
+        const edition = x.edition ? ' (' + x.edition + ')' : '';
+        const title = x.corrected
+            ? 'The Registration List gives ' + x.reg + ' MW and AEMO’s Generation Information register' + edition +
+              ' gives ' + x.genInfo + ' MW. Capacity factor here divides by the corrected ' + gen.capacity_mw + ' MW.'
+            : 'Capacity factor divides by the registered ' + x.reg + ' MW. AEMO’s Generation Information register' +
+              edition + ' gives ' + x.genInfo + ' MW, so on that basis every CF here would be ' +
+              x.ratio.toFixed(2) + '× as high.';
+        html += ' <span class="pill pill-warn ml-1.5" data-capacity-gap title="' + esc(title) + '">' +
+            (x.corrected ? 'Registration List ' : 'Registered ') + x.ratio.toFixed(2) + '× Gen Info</span>';
     }
     return html;
 }
@@ -1967,29 +2000,50 @@ function capacityHTML(gen) {
 // What the regional average is an average of, for the price-capture chart and the export: a unit's
 // own intervals; for a station or portfolio the members' averages, weighted by generation (the
 // weights of its captured price) once the data says so, else their plain mean, as data published
-// before that change was built (credit-20261217-35).
+// before that change was built (credit-20261217-35). A unit whose months merge a predecessor
+// DUID's (src/lineage.py: HPR1, WKIEWA1) averages the DUIDs' averages in those months, weighted
+// by generation when the file is marked (lineage_avg_rrp_weighting), else their plain mean.
 function avgRrpBasis(data) {
-    if (data && data.monthly && data.monthly.avg_rrp_weighting === 'generation') return 'generation-weighted';
-    return data && data.type ? 'mean of member units' : 'unit intervals';
+    const m = (data && data.monthly) || {};
+    if (m.avg_rrp_weighting === 'generation') return 'generation-weighted';
+    if (data && data.type) return 'mean of member units';
+    if (m.lineage_avg_rrp_weighting === 'generation') return 'unit intervals; merged months generation-weighted';
+    const merged = Array.isArray(m.source_duids) && m.source_duids.some(s => String(s).includes('+'));
+    return merged ? 'unit intervals; merged months a plain mean' : 'unit intervals';
 }
-// The Price Capture tooltip's sentence on this page's basis, so it agrees with the legend and the export.
+// The Price Capture tooltip's statement of this page's basis, so it agrees with the legend and the
+// export; the tooltip's fixed copy makes no claim of its own about what the average is over.
 function avgRrpBasisNote(data) {
     const basis = avgRrpBasis(data);
     if (basis === 'generation-weighted') {
-        return 'On this page the regional average is generation-weighted: each member’s average counts by its ' +
-            'generation, the weights its captured price uses, so a member that did not generate does not move it ' +
-            'and a member in another region counts by its output; a month with no generation has no average.';
+        return 'On this page the regional average is generation-weighted: each member’s average (over the ' +
+            'intervals it reported) counts by its generation, the weights its captured price uses, so a member ' +
+            'that did not generate does not move it and a member in another region counts by its output; a ' +
+            'month with no generation has no average.';
     }
     if (basis === 'mean of member units') {
-        return 'On this page the regional average is the plain mean of the member units’ averages, as this file ' +
-            'was built: a member that did not generate moves it as much as the largest member, while the ' +
-            'captured price weights members by generation.';
+        return 'On this page the regional average is the plain mean of the member units’ averages (each over ' +
+            'the intervals it reported), as this file was built: a member that did not generate moves it as ' +
+            'much as the largest member, while the captured price weights members by generation.';
     }
-    return 'On this page the regional average is over this unit’s own intervals.';
+    let note = 'On this page the regional average is the simple average of the regional price over the ' +
+        'intervals this unit reported SCADA. For a unit that reports every interval that is the regional ' +
+        'time-weighted average; a unit with gaps (new, retiring or offline telemetry) is compared with its ' +
+        'own intervals only.';
+    if (basis !== 'unit intervals') {
+        const src = data.monthly.source_duids;
+        const n = Array.isArray(src) ? src.filter(s => String(s).includes('+')).length : 0;
+        note += ' In the ' + n + ' month' + (n === 1 ? '' : 's') + ' where this unit’s series merges a ' +
+            'predecessor DUID’s, it averages the DUIDs’ averages, ' +
+            (basis.endsWith('generation-weighted')
+                ? 'each counted by its generation, the weights the captured price uses.'
+                : 'as a plain mean, as this file was built, while the captured price weights them by generation.');
+    }
+    return note;
 }
 function avgRrpLabel(data) {
     const basis = avgRrpBasis(data);
-    return basis === 'unit intervals' ? 'Regional average (unit intervals)' : 'Regional average, ' + basis;
+    return basis.startsWith('unit intervals') ? 'Regional average (' + basis + ')' : 'Regional average, ' + basis;
 }
 
 // S3-03: own-unit constraint matching requires explicit member DUIDs. AEMO
@@ -2002,6 +2056,12 @@ function constraintMemberDuids(data) {
         return data.duids.map(d => String(d).toUpperCase());
     }
     return data && data.duid ? [String(data.duid).toUpperCase()] : [];
+}
+
+// The table has one row per constraint and limit (_add_constraints_doc), so one
+// constraint whose limit changed spans several rows: count constraints by ID.
+function constraintCountIds(rows) {
+    return new Set((rows || []).map(c => c.id)).size;
 }
 
 function constraintReferencesOwnUnit(data, id) {
@@ -2671,8 +2731,9 @@ function renderCharts(data) {
                     ' MW (' + ownHours.toFixed(1) + 'h bound) vs ' + data.capacity_mw + ' MW nameplate during the reported window. ' +
                     'Full-nameplate output was not reachable in those months.';
             } else if (ownHours > 0) {
+                const nOwn = constraintCountIds(own);
                 html = '<b>Own-unit constraints (through ' + (constraintWindowLabel(data) || 'reported window') + '):</b> ' +
-                    own.length + ' constraint' + (own.length > 1 ? 's' : '') +
+                    nOwn + ' constraint' + (nOwn > 1 ? 's' : '') +
                     ' referenced this unit directly (' + ownHours.toFixed(1) + 'h bound), including commissioning/non-conformance limits.';
             } else {
                 const top = tc[0];
@@ -3214,6 +3275,12 @@ function buildInfoRows(data) {
         'Fuel Type': data.fuel_category || '',
         'Technology': data.technology || '',
         'Registered Capacity (MW)': data.capacity_mw != null ? data.capacity_mw : '',
+        // src/config.py CAPACITY_OVERRIDES: the figure above is this dashboard's correction.
+        'Capacity Correction': !data.capacity_override ? ''
+            : Array.isArray(data.capacity_override.duids)
+                ? 'Includes corrected ' + data.capacity_override.duids.join(', ')
+                : 'Corrected by this dashboard' + (data.capacity_override.registration_list_mw != null
+                    ? '; Registration List ' + data.capacity_override.registration_list_mw + ' MW' : ''),
         'Connection Point': data.connection_point || '',
         'LGC Eligible': data.lgc_eligible ? 'Yes' : 'No',
         'Revenue Basis': revenueBasisNote(data) || 'spot energy revenue',

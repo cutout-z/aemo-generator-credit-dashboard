@@ -57,7 +57,7 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
         cached = pd.read_feather(feather_path)
         if _cache_is_valid(cached):
             logger.info("Loading cached generator metadata")
-            return cached
+            return _with_registration_capacity(cached)
         logger.warning(
             "Cached generator metadata is invalid (rows outside the five NEM "
             "regions — GENSETID-era build). Rebuilding from Registration List."
@@ -71,6 +71,10 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
 
     # Parse the Registration List (single authoritative metadata source)
     df = _parse_registration_list(xls_path)
+
+    # The Registration List's own figure, kept beside any correction below so the
+    # page can say a unit's capacity is corrected and compare Gen Info with the List.
+    df["REGISTRATION_CAPACITY_MW"] = df["CAPACITY_MW"]
 
     # Apply known capacity corrections (stale or unit-level registrations)
     if config.CAPACITY_OVERRIDES:
@@ -90,6 +94,21 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
     _drop_stale_genset_caches(cache_path)
     logger.info(f"Cached {len(df)} generators to {feather_path}")
     return df
+
+
+def _with_registration_capacity(generators: pd.DataFrame) -> pd.DataFrame:
+    """Give a cache written before REGISTRATION_CAPACITY_MW existed that column.
+
+    Such a cache holds only the corrected CAPACITY_MW, so a corrected unit's List
+    figure is unknown (left blank) until the next metadata refresh re-parses the
+    Registration List; every other unit's figure is the List's own.
+    """
+    if "REGISTRATION_CAPACITY_MW" in generators.columns:
+        return generators
+    out = generators.copy()
+    corrected = out["DUID"].isin(list(config.CAPACITY_OVERRIDES))
+    out["REGISTRATION_CAPACITY_MW"] = out["CAPACITY_MW"].where(~corrected)
+    return out
 
 
 def _cache_is_valid(generators: pd.DataFrame) -> bool:

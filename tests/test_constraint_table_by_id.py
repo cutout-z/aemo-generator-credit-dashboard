@@ -149,12 +149,28 @@ def test_a_rewording_with_the_same_limit_is_one_row(old, new):
 
 
 @pytest.mark.parametrize("text, limit", [
-    ("VGP22G.ENERGY * 1 <= 5 (Wt = 360)", (5.0,)),
-    ("SBPS1B.ENERGY * 1 = 32 (Wt = 755)", (32.0,)),
-    ("Limit Yatpool solar farm upper limit to 25 MW", (25.0,)),
-    ("Limit Aldoga Solar farm to zero MW", (0.0,)),
-    ("Limit Kennedy Energy park to 70%", (70.0,)),
+    ("VGP22G.ENERGY * 1 <= 5 (Wt = 360)", (("<=", 5.0),)),
+    ("SBPS1B.ENERGY * 1 = 32 (Wt = 755)", (("=", 32.0),)),
+    ("Limit Yatpool solar farm upper limit to 25 MW", (("<=", 25.0),)),
+    ("Limit Aldoga Solar farm to zero MW", (("<=", 0.0),)),
+    ("Limit Kennedy Energy park to 70%", (("<=", 70.0),)),
+    # A unit count or a flow threshold is a condition, not the limit.
+    ("Limit 70% to Kaban WF if Stan>=2+Stan+Cal>=3+Glad>=2+ (Stan+Cal+Glad) >=7,Kar >=2, "
+     "NQLD>350&370(AVG),Ross_FN>150&170(AVG)(80% if Haughton Syncon ON) 2", (("<=", 70.0), ("<=", 80.0))),
+    ("Out = NIL, limit flow > 350 MW on line X to 200 MW", (("<=", 200.0),)),
     ("", ()),
 ])
 def test_constraint_limit_reads_the_figure_limited_to(text, limit):
     assert _constraint_limit(text) == limit
+
+
+def test_the_comparison_sense_is_part_of_the_limit():
+    # An upper limit of 50 and a lower limit of 50 are different limits (review L1).
+    assert _constraint_limit("X.ENERGY * 1 <= 50 (Wt = 360)") == (("<=", 50.0),)
+    assert _constraint_limit("X.ENERGY * 1 >= 50 (Wt = 360)") == ((">=", 50.0),)
+    doc = {}
+    _add_constraints_doc(doc, _rows([
+        ("2026-08", "X", "X.ENERGY * 1 <= 50 (Wt = 360)", 10.0),
+        ("2026-09", "X", "X.ENERGY * 1 >= 50 (Wt = 360)", 5.0),
+    ]))
+    assert [r["total_hours"] for r in doc["constraints"]["top_constraints"]] == [10.0, 5.0]
