@@ -1,8 +1,7 @@
 """The constraint panel says when its data trails generation (audit 2026-10-07, S1-1).
 
 The panel's window label read "Apr 2024 – Mar 2026" while every other chart ran
-to Aug 2026, and the "Most binding system constraint" line had no window at
-all. The summary box now dates that line and shows a "Constraint data through
+to Aug 2026. The box above the constraint table shows a "Constraint data through
 <month>" warning pill when the window ends more than 2 months before the
 newest generation month. The month comes from run_status.json
 (sources.constraints.asof_month): a unit's own heatmap ends at its last
@@ -37,9 +36,8 @@ def test_no_manifest_as_of_means_no_pill():
     assert run(["constraintLagMonth"], "constraintLagMonth(null, {constraints: {heatmap: {months: ['2024-01']}}})") == ""
 
 
-def test_summary_line_and_pill_are_wired():
+def test_lag_pill_is_wired():
     page = PAGE.read_text()
-    assert "'<b>Most binding system constraint (through ' + (constraintWindowLabel(data)" in page
     assert "const lagMonth = constraintLagMonth(constraintsAsof, data);" in page
     assert "fetch('data/run_status.json')" in page
     assert "'Constraint data through ' + fmtMonthLong(lagMonth)" in page
