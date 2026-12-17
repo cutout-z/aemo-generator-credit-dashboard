@@ -281,6 +281,11 @@ def generate_generator_json(
                 doc["predecessors"] = sorted({
                     d for v in sources if v for d in v.split("+") if d != duid
                 })
+                # A merged month's avg_rrp is weighted by generation like its captured
+                # price (src/lineage.py). The marker tells files built before that
+                # rule (a plain mean) from files built with it (credit-20261217-35).
+                if any(v and "+" in v for v in sources):
+                    doc["monthly"]["lineage_avg_rrp_weighting"] = "generation"
         _add_revenue_mlf_provenance(doc["monthly"], monthly_data)
         _add_loss_adjusted_revenue(doc["monthly"], monthly_data)
         # Curtailment only for solar/wind

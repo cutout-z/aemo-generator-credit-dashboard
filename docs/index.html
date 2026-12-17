@@ -418,7 +418,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">CF = MWh_actual / (MW_nameplate × hours_in_month)</div>
-                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same fuel in its region (NEM-wide when the region has fewer than 5 others) with all 12 months published. A station or portfolio has no peer line. MW_nameplate is the registered capacity in AEMO’s Registration List; when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it.
+                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same fuel in its region (NEM-wide when the region has fewer than 5 others) with all 12 months published. A station or portfolio has no peer line. MW_nameplate is the registered capacity in AEMO’s Registration List (for a station or portfolio, the sum over its units). On a unit’s page, when AEMO’s Generation Information register differs from it by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
                         <div class="tooltip-caveat">Low CF may reflect weather, curtailment, outages, or commissioning ramp-up.</div>
                     </div>
                 </div>
@@ -2091,12 +2091,17 @@ function kpiContextHTML(data, peers) {
     return out;
 }
 
-// The price-capture chart's average line: a unit's own intervals, or for a station or portfolio
-// the members' averages weighted by generation, the weights of its captured price (credit-20261217-35).
-function avgRrpLabel(monthly) {
-    return monthly && monthly.avg_rrp_weighting === 'generation'
-        ? 'Regional average, generation-weighted'
-        : 'Regional average (unit intervals)';
+// What the regional average is an average of, for the price-capture chart and the export: a unit's
+// own intervals; for a station or portfolio the members' averages, weighted by generation (the
+// weights of its captured price) once the data says so, else their plain mean, as data published
+// before that change was built (credit-20261217-35).
+function avgRrpBasis(data) {
+    if (data && data.monthly && data.monthly.avg_rrp_weighting === 'generation') return 'generation-weighted';
+    return data && data.type ? 'mean of member units' : 'unit intervals';
+}
+function avgRrpLabel(data) {
+    const basis = avgRrpBasis(data);
+    return basis === 'unit intervals' ? 'Regional average (unit intervals)' : 'Regional average, ' + basis;
 }
 
 // S3-03: own-unit constraint matching requires explicit member DUIDs. AEMO
@@ -2116,34 +2121,109 @@ function constraintReferencesOwnUnit(data, id) {
     return constraintMemberDuids(data).some(m => idUpper.includes(m));
 }
 
-// The first word of the station name ("Yatpool" for Yatpool Solar Farm), used to read a
-// unit cap whose ID uses another abbreviation (V_YATPSF_FLT_25). A portfolio's name is the
-// viewer's own label, never a station's, so it has none.
-function constraintStationStem(data) {
-    if (!data || data.type === 'portfolio') return '';
-    const m = String(data.station_name || '').trim().match(/^[A-Za-z][A-Za-z-]*/);
-    return m ? m[0] : '';
+// A station's distinctive names: the first word of each name that is not generic ("Yatpool" for
+// Yatpool Solar Farm, "Lemonthyme" and "Wilmot" for Lemonthyme / Wilmot Power Station, "Emerald"
+// for Mount Emerald). A portfolio's name is the viewer's own label, never a station's, so it has none.
+function constraintNameStem(name) {
+    const skip = /^(mount|mt|lake|port|north|south|east|west|upper|lower|new|old|the|cape|point|saint|st|water)$/i;
+    const words = String(name || '').match(/[A-Za-z][A-Za-z-]*/g) || [];
+    return words.find(x => x.length >= 3 && !skip.test(x)) || '';
+}
+function constraintStationStems(data) {
+    if (!data || data.type === 'portfolio') return [];
+    return String(data.station_name || '').split('/').map(constraintNameStem).filter(Boolean);
+}
+function constraintFleet() {
+    return (typeof generators !== 'undefined' && Array.isArray(generators)) ? generators.filter(g => g && !g.type) : [];
+}
+function constraintNorm(s) {
+    return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+// Stems are letters and hyphens only, so they need no escaping.
+function constraintWord(w) {
+    return new RegExp('\\b' + w + '\\b', 'i');
 }
 
-// A cap on this unit's own output read from the constraint's description: the station named
-// as the subject of "<station> … upper limit to|of N MW", or a commissioning hold point "for
-// <station> … of N MW" (credit-20261217-48: YATSF1's V_YATPSF_FLT_25 was classed System).
-// Returns { mw, shared } or null; shared when the subject names more than one unit or site
-// ("Murra Warra Wind Farm 1+2", "White Rock wind farm and White Rock solar farm"), so the
-// cap is not compared with this unit's nameplate alone.
+// The subject a clause limits: "Limit <X> to ...", "upper limit on|for <X>", "<X> upper limit of|to",
+// "hold point / commissioning constraint for <X> of". Null when the clause limits no named plant
+// (a line, a flow, a transfer or a group of interconnectors).
+function constraintLimitSubject(clause) {
+    const stop = '(?=\\s+(?:to(?=\\d)|(?:to|output|generation|gen|based|dependent|depends|of|at|if|when|by|upper|due|for)\\b)|\\s*[<>=(]|\\s+\\d(?![\\d.]*\\s*\\+)|$)';
+    const pats = [
+        new RegExp('upper limit (?:on|for)\\s+(.+?)' + stop, 'i'),
+        /^(?:discretionary\s+)?(?:limit\s+)?(.+?)\s+upper limit\b/i,
+        /constraint for\s+(.+?)\s+of\s+/i,
+        new RegExp('\\blimit\\s+(?:\\d+(?:\\.\\d+)?\\s*%\\s+)?to\\s+(.+?)' + stop, 'i'),
+        /^(.+?)\s+inverter limit\b/i,
+        new RegExp('\\blimit(?:ed)?\\s+(?:the\\s+)?(?:total\\s+)?(?:output\\s+of\\s+)?(?!(?:of|on|for|to)\\b)(.+?)' + stop, 'i'),
+    ];
+    for (const p of pats) {
+        const m = clause.match(p);
+        if (m && m[1] && !/\b(line|lines|flow|transfer|interconnector|kv|transformer|import|export|demand|requirement|stability)\b/i.test(m[1])) {
+            return m[1].trim();
+        }
+    }
+    return null;
+}
+
+function constraintSubjectFuels(subject) {
+    const out = [];
+    if (/\b(solar|SF|PV)(?=\d|\b)/i.test(subject)) out.push('Solar');
+    if (/\b(wind|windfarm|WF)(?=\d|\b)/i.test(subject)) out.push('Wind');
+    if (/\b(BESS|battery|BDU)(?=\d|\b)/i.test(subject)) out.push('Battery');
+    if (/\bhydro\b/i.test(subject)) out.push('Hydro');
+    if (/\b(GT|CCGT|OCGT|gas)(?=\d|\b)/i.test(subject)) out.push('Fossil');
+    return out;
+}
+
+// A limit on this unit's own output read from a constraint (credit-20261217-48). Own when the
+// limited subject names this station; a group limit that also names another station ("Ararat,
+// Crowlands, Bulgana ... wind farms to 750 MW") is not. Shared when other units in the fleet
+// carry this station's name, or the subject names another site too, so the cap is not
+// compared with this unit's nameplate alone (C_V_GPWFWST_012 caps GPWFWST1 and GPWFWST2).
+// Returns { mw, pct, shared } (mw or pct null when the text gives none) or null.
 function constraintUnitCap(data, c) {
-    const stem = constraintStationStem(data);
-    if (!stem || !c) return null;
-    const desc = String(c.description || '').replace(/^\s*Out\s*=\s*Nil\s*,\s*/i, '');
-    const num = '\\+?(\\d+(?:\\.\\d+)?)\\s*MW';
-    const cap = desc.match(new RegExp('^(?:Limit\\s+)?(' + stem + '\\b[^,;]*?)\\s+upper limit (?:to|of)\\s+' + num, 'i'));
-    const hold = desc.match(new RegExp('hold point constraint for\\s+(' + stem + '\\b.*?)\\s+of\\s+' + num, 'i'));
-    const m = cap || hold;
-    if (!m) return null;
-    return { mw: parseFloat(m[2]), shared: /\+|\band\b|,|&/i.test(m[1]) };
+    const stems = constraintStationStems(data);
+    if (!stems.length || !c) return null;
+    const desc = String(c.description || '').replace(/^\s*Out\s*=\s*[^,]*,\s*/i, '');
+    const fleet = constraintFleet();
+    // Another station named in the limited subject makes it a group limit. A word of this
+    // station's own name ("Adelaide" in Mannum - Adelaide Pipeline) is not another station.
+    const ownWords = new Set((String(data.station_name || '').match(/[A-Za-z][A-Za-z-]*/g) || []).map(w => w.toLowerCase()));
+    const otherStems = [...new Set(fleet.map(g => constraintNameStem(g.station_name)))]
+        .filter(s => s && !ownWords.has(s.toLowerCase()));
+    for (const clause of desc.split(/;|\.\s+/)) {
+        const subject = constraintLimitSubject(clause);
+        if (!subject || !stems.some(s => constraintWord(s).test(subject))) continue;
+        const rest = clause.slice(clause.indexOf(subject) + subject.length);
+        // "limit Wagga to Lower Tumut ... line": the station is one end of a line, not the subject.
+        if (/^\s+(?:to|-)\s+[A-Z]/.test(rest)) continue;
+        if (otherStems.some(s => constraintWord(s).test(subject))) return null;
+        // The level the limit sets, read next to the subject; a reactive-power (MVAr) limit sets none.
+        const mvar = /MVAr/i.test(clause);
+        const mwM = rest.match(/^[^;%]{0,40}?\b(?:to|of|at)\s*\+?(\d+(?:\.\d+)?)\s*MW\b/i) ||
+            rest.match(/^\s*(?:<=|=<)\s*(\d+(?:\.\d+)?)\s*MW\b/i) ||
+            clause.match(/\b(\d+(?:\.\d+)?)\s*MW\s+upper limit/i);
+        const pctM = clause.match(/\blimit\s+(\d+(?:\.\d+)?)\s*%\s+to\b/i) || rest.match(/^[^;]{0,40}?(\d+(?:\.\d+)?)\s*%/);
+        const zero = /^[^;%]{0,40}?\b(?:to|of)\s+zero\b/i.test(rest);
+        const mw = mvar ? null : mwM ? parseFloat(mwM[1]) : zero ? 0 : null;
+        // The plant types the subject names ("Bulgana Wind Farm and Bulgana BESS"); none named, any fits.
+        const types = constraintSubjectFuels(subject);
+        const fits = fuel => !types.length || types.includes(fuel);
+        const members = constraintMemberDuids(data);
+        if (!data.duids && data.fuel_category && !fits(data.fuel_category)) continue;
+        // Shared when another unit in the fleet answers to the same subject: its station has this
+        // stem and its fuel fits (Murra Warra Wind Farm 1+2, Golden Plains Wind Farm West).
+        const perUnitId = /^(C|NC)_/.test(c.id) && constraintReferencesOwnUnit(data, c.id);
+        const others = fleet.filter(g => !members.includes(String(g.duid).toUpperCase()) &&
+            String(g.station_name || '').split('/').map(constraintNameStem)
+                .some(t => stems.some(s => s.toLowerCase() === t.toLowerCase())) && fits(g.fuel_category));
+        return { mw, pct: pctM ? parseFloat(pctM[1]) : null, shared: !perUnitId && others.length > 0 };
+    }
+    return null;
 }
 
-// Own unit: the ID names a member DUID, or the description caps this unit by station name.
+// Own unit: the ID names a member DUID, or a limit's subject names this unit's station.
 function constraintIsOwn(data, c) {
     return constraintReferencesOwnUnit(data, c.id) || constraintUnitCap(data, c) != null;
 }
@@ -2155,46 +2235,55 @@ function constraintClass(data, c) {
         : 'System';
 }
 
-// The sentence above the constraint table. Only a constraint that names this unit (by DUID or
-// station) is called its own. Anything else is described as what it is, never asserted to be
-// "not unit-specific": a limit can name a unit in ways this reading cannot see.
+// The cap levels below nameplate that this unit's own limits set, with the hours each bound:
+// [{ mw, pm, hours }], highest first. A zero cap is a level like any other.
+function constraintCapLevels(data, own) {
+    const levels = new Map();
+    own.forEach(c => {
+        const unitCap = constraintUnitCap(data, c);
+        let mw = unitCap && !unitCap.shared ? unitCap.mw : null;
+        const pm = c.id.startsWith('C_');
+        if (mw == null && (!unitCap || !unitCap.shared) && pm && constraintReferencesOwnUnit(data, c.id)) {
+            const m = c.id.match(/_(\d+|ZERO)(?:_[GL])?$/i);
+            if (m) mw = /zero/i.test(m[1]) ? 0 : parseInt(m[1], 10);
+        }
+        if (mw == null || !(data.capacity_mw && mw < data.capacity_mw)) return;
+        const key = mw + (pm ? 'pm' : '');
+        const cur = levels.get(key) || { mw, pm, hours: 0 };
+        cur.hours += c.total_hours || 0;
+        levels.set(key, cur);
+    });
+    return [...levels.values()].sort((x, y) => y.mw - x.mw);
+}
+
+// The sentence above the constraint table. Only a constraint that names this unit (its DUID, or a
+// limit whose subject is its station) is called its own. Anything else is described as what it is:
+// the reading cannot rule out that a constraint limits the unit in words it does not parse.
 function constraintSummaryHTML(data, windowLabel) {
     const tc = (data && data.constraints && data.constraints.top_constraints) || [];
     if (!tc.length) return '';
     const through = ' (through ' + (windowLabel || 'reported window') + '):</b> ';
     const own = tc.filter(c => constraintIsOwn(data, c));
     const ownHours = own.reduce((s, c) => s + (c.total_hours || 0), 0);
-    const caps = [];
-    own.forEach(c => {
-        const unitCap = constraintUnitCap(data, c);
-        const hours = c.total_hours || 0;
-        if (unitCap) {
-            if (!unitCap.shared) caps.push({ mw: unitCap.mw, pm: c.id.startsWith('C_'), hours });
-        } else if (c.id.startsWith('C_')) {
-            const m = c.id.match(/_(\d+)(?:_[GL])?$/);
-            if (m) caps.push({ mw: parseInt(m[1], 10), pm: true, hours });
-        }
-    });
-    const cap = caps.length ? caps.reduce((a, b) => (b.mw > a.mw ? b : a)) : null;
-    const capHours = caps.reduce((s, c) => s + c.hours, 0);
-    if (cap != null && data.capacity_mw && cap.mw < data.capacity_mw) {
-        // Historical observation, dated by the constraint window — not a prediction: the cap
-        // bound output during the reported months. Its status may have changed since.
+    const levels = constraintCapLevels(data, own);
+    if (levels.length) {
+        // Historical observation, dated by the constraint window, not a prediction: each cap bound
+        // output for those hours during the reported months. Its status may have changed since.
+        const list = levels.map(l => (l.pm ? '±' : '') + l.mw + ' MW (' + l.hours.toFixed(1) + 'h bound)').join(', ');
         return '<b>Historical binding exposure' + through +
-            'this unit\u2019s own output caps (hold points or limits named for it) bound output near ' +
-            (cap.pm ? '\u00b1' : '') + cap.mw + ' MW (' + capHours.toFixed(1) + 'h bound) vs ' +
-            data.capacity_mw + ' MW nameplate during the reported window. ' +
-            'Full-nameplate output was not reachable while they bound.';
+            'this unit’s own output caps (hold points or limits named for it) held output to ' + list +
+            ' vs ' + data.capacity_mw + ' MW nameplate during the reported window. ' +
+            'Output above a cap was not reachable while it bound.';
     }
     if (ownHours > 0) {
         return '<b>Own-unit constraints' + through +
             own.length + ' constraint' + (own.length > 1 ? 's' : '') +
-            ' named this unit directly (' + ownHours.toFixed(1) + 'h bound), including commissioning/non-conformance limits and unit caps.';
+            ' named this unit or its station (' + ownHours.toFixed(1) + 'h bound), including commissioning/non-conformance limits and unit caps.';
     }
     const top = tc[0];
     const desc = (top.description || '').replace(/^[A-Za-z]+=\s*/, '');
     return '<b>Most binding system constraint' + through + esc(desc) + ' (' + (top.total_hours || 0).toFixed(1) +
-        'h bound). No constraint in this list caps this unit by its DUID or station name, so this reads as network context.';
+        'h bound). The page matched no constraint here to this unit’s DUID or to a limit naming its station; each description says what it limits.';
 }
 
 // Inject (or update) a period label span next to the chart panel's <h3> title
@@ -2440,7 +2529,7 @@ function renderCharts(data) {
     if (monthly && monthly.captured_price && monthly.captured_price.some(v => v != null)) {
         const pcTraces = [
             monthLine(monthly.captured_price, 'Captured price', C('info'), '$,.2f'),
-            { ...monthLine(monthly.avg_rrp, avgRrpLabel(monthly), C('neutral'), '$,.2f'), line: { color: C('neutral'), width: 1.5 } },
+            { ...monthLine(monthly.avg_rrp, avgRrpLabel(data), C('neutral'), '$,.2f'), line: { color: C('neutral'), width: 1.5 } },
         ];
         Plotly.newPlot('chartPriceCapture', pcTraces, chartLayout({
             height: H.lg,
@@ -3274,7 +3363,7 @@ function buildMonthlyRows(data) {
             'Revenue, MLF only (AUD)': m.revenue_aud ? m.revenue_aud[i] : null,
             'Capacity Factor': m.capacity_factor ? m.capacity_factor[i] : null,
             'Captured Price ($/MWh)': m.captured_price ? m.captured_price[i] : null,
-            'Avg Regional RRP, unit intervals ($/MWh)': m.avg_rrp ? m.avg_rrp[i] : null,
+            ['Avg Regional RRP, ' + avgRrpBasis(data) + ' ($/MWh)']: m.avg_rrp ? m.avg_rrp[i] : null,
             'Price Capture Ratio': m.price_capture_ratio ? m.price_capture_ratio[i] : null,
         };
         if (m.curtailment_pct) row['Curtailment Proxy'] = m.curtailment_pct[i];

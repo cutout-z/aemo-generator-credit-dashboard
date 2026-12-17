@@ -151,8 +151,8 @@ The AER re-publishes a small quarterly CSV suite ~6–8 weeks after quarter end 
 
 The Binding Network Constraints panel maps the generator's connection point to constraints via `SPDCONNECTIONPOINTCONSTRAINT` and counts binding hours (marginal value > 0) from `DISPATCHCONSTRAINT`. A credit-translation summary callout then:
 
-- **Detects own-unit commissioning hold-point constraints** of the form `C_N_<DUID>_<MW>` and compares the cap against the unit's nameplate — a cap below nameplate signals reduced available capacity during commissioning, a direct input to credit capacity assessment
-- **Classifies each constraint** from the AEMO ID taxonomy: **Own unit** (the DUID's own constraint), **Commissioning** (hold-point caps), **Non-conformance**, and **System** — where `N>` / `N>>` are system-normal trip constraints
+- **Detects the unit's own output caps**: a constraint whose ID names a member DUID (commissioning hold points such as `C_V_LANCSF1_040`), or whose description limits this station by name, however worded ("Limit Yatpool solar farm upper limit to 25 MW", "Discretionary 0 MW upper limit on Tungatinah", "Limit Kennedy Energy park to 70%"). A limit naming other stations too is a group limit, not the unit's own. It lists every cap level below nameplate with the hours each bound (Gannawarra: 30 MW for 444.0 h, 0 MW for 273.7 h). A cap the fleet shows other units share (two DUIDs at the same station and fuel) is not compared with one unit's nameplate
+- **Classifies each constraint** from the AEMO ID taxonomy and the description: **Own unit** (its ID names the DUID, or its limit names the station), **Commissioning** (hold-point caps), **Non-conformance**, and **System** (where `N>` / `N>>` are system-normal trip constraints). When nothing matches, the callout says only that the page matched no constraint to the unit; each description says what it limits
 - **Readable bar labels**, with the raw constraint ID preserved in the hover tooltip
 
 ---
@@ -169,7 +169,7 @@ A single-page static site built with vanilla HTML/CSS/JS and [Plotly.js](https:/
 - **Time selector**: 3M / 6M / 12M / 3Y / 5Y for the monthly performance group (KPIs, MLF and the fixed-window panels are not affected)
 - **Duration selector**: The Regional Price Spreads panel parameterizes the capture window (1h / 2h / 4h / 8h / Decile)
 - **Energy offers and FCAS participation**: per-DUID offer behaviour (BIDDAYOFFER_D + BIDPEROFFER_D) and FCAS offers (BIDPEROFFER_D), offer-based estimates, never settled revenue
-- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System, with a credit-translation callout comparing commissioning caps to nameplate
+- **Constraints classification**: Binding constraints classified as Own unit / Commissioning / Non-conformance / System, with a credit-translation callout listing each own output cap below nameplate (hold points and limits naming the station) and the hours it bound
 - **Scope labelling**: Market-level panels are explicitly labelled (regional average / applies to every unit in the region) so they are not mistaken for generator-level data
 - **Methodology tooltips**: Hover over any chart title for formula, methodology, and caveats
 - **Export**: CSV and XLSX of every block on the page
