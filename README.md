@@ -187,7 +187,7 @@ A single-page static site built with vanilla HTML/CSS/JS and [Plotly.js](https:/
 10. **Energy offers — this unit** — offer factors and the day/month bid stack
 11. **Regional FCAS Prices** — regional averages, labelled as such
 12. **Regional Price Spreads (BESS Arbitrage)** — market-level, duration-parameterized
-13. **Binding Network Constraints** — hours bound per constraint, classified, with the data window labelled
+13. **Binding Network Constraints** — hours bound per constraint, classified, with the data window labelled. The table and heatmap cover the same 15 IDs (most hours bound). A description AEMO reworded is one row with the latest wording; a different limit under the same ID (`#GPWFWST2_E1` at <= 5 MW, then <= 126 MW) is its own row, so an ID's rows add up to its heatmap line
 
 ## Running Locally
 

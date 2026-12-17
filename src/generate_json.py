@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -280,6 +281,11 @@ def generate_generator_json(
                 doc["predecessors"] = sorted({
                     d for v in sources if v for d in v.split("+") if d != duid
                 })
+                # A merged month's avg_rrp is weighted by generation like its captured
+                # price (src/lineage.py). The marker tells files built before that
+                # rule (a plain mean) from files built with it (credit-20261217-35).
+                if any(v and "+" in v for v in sources):
+                    doc["monthly"]["lineage_avg_rrp_weighting"] = "generation"
         _add_revenue_mlf_provenance(doc["monthly"], monthly_data)
         _add_loss_adjusted_revenue(doc["monthly"], monthly_data)
         # Curtailment only for solar/wind
@@ -385,29 +391,72 @@ def generate_generator_json(
     return json_path
 
 
+_LIMIT_WEIGHT = re.compile(r"\(\s*Wt\s*=\s*[-\d.]+\s*\)", re.I)
+_LIMIT_OUTAGE = re.compile(r"^\s*Out\s*=", re.I)
+_LIMIT_RHS = re.compile(r"(?:<=|>=|=|<|>)\s*(-?\d+(?:\.\d+)?)")
+_LIMIT_MW = re.compile(r"(-?\d+(?:\.\d+)?)\s*(?:MW|%)", re.I)
+_LIMIT_ZERO = re.compile(r"\bto zero\b", re.I)
+
+
+def _constraint_limit(description) -> tuple:
+    """The figures a constraint description limits to, as a sorted tuple.
+
+    A right-hand side ("SBPS1B.ENERGY * 1 = 32 (Wt = 755)" gives 32), a figure in
+    MW or % ("... wind farms to 750 MW"), or "to zero". The weight and an outage
+    list ("Out= 808 ...", a line number) are not limits. A rewording that keeps the
+    figures keeps the tuple; a new limit under the same ID changes it.
+    """
+    text = _LIMIT_OUTAGE.sub("", _LIMIT_WEIGHT.sub("", description or ""))
+    vals = {float(v) for v in _LIMIT_RHS.findall(text)}
+    vals |= {float(v) for v in _LIMIT_MW.findall(text)}
+    if _LIMIT_ZERO.search(text):
+        vals.add(0.0)
+    return tuple(sorted(vals))
+
+
 def _add_constraints_doc(doc: dict, constraint_data: pd.DataFrame | None) -> None:
     """Attach top binding-constraint summary to a generator/station document.
 
-    The table and the heatmap both sum a constraint's hours by ID. Each month's
-    rows carry the description AEMO published for that month, so an ID AEMO
-    re-described used to split into two table rows that each understated the
-    heatmap's total (ARWF1 V_NWVIC_GFT1_750: 300.7 h in the table, 366.5 h in
-    the heatmap) and took two of the 15 slots. One row per ID, with the
-    description of the latest month that has one.
+    The heatmap sums a constraint's hours by ID; the table lists the same 15 IDs
+    (the most hours bound) and adds up to it. Each month's rows carry the
+    description AEMO published for that month. A rewording with the same limit
+    is one row with the latest description: grouping by description split
+    ARWF1 V_NWVIC_GFT1_750 into 300.7 h and 65.8 h against the heatmap's
+    366.5 h (credit-20261217-16). AEMO also reuses an ID for a different limit
+    (GPWFWST2 #GPWFWST2_E1: 216.7 h at <= 5 MW, 40.4 h at <= 126 MW), so rows
+    whose limit figures differ stay apart, each with its own hours and
+    description. A month with no description joins the nearest described
+    month's limit.
     """
     if constraint_data is not None and not constraint_data.empty:
-        described = constraint_data[
-            constraint_data["description"].fillna("").astype(str).str.len() > 0
-        ].sort_values("month", kind="stable")
-        latest_desc = described.groupby("constraint_id")["description"].last()
-        hours = constraint_data.groupby("constraint_id")["hours_bound"].sum().nlargest(15)
-        top = hours.reset_index()
-        top["description"] = top["constraint_id"].map(latest_desc).fillna("")
+        data = constraint_data.copy()
+        data["description"] = data["description"].fillna("").astype(str)
+        data = data.sort_values(["constraint_id", "month"], kind="stable").reset_index(drop=True)
+        limits = []
+        for _, descs in data.groupby("constraint_id", sort=False)["description"]:
+            known = [_constraint_limit(d) for d in descs if d]
+            last = known[0] if known else ()
+            for d in descs:
+                if d:
+                    last = _constraint_limit(d)
+                limits.append(last)
+        data["limit"] = limits
+
+        id_hours = data.groupby("constraint_id")["hours_bound"].sum().nlargest(15)
+        data = data[data["constraint_id"].isin(id_hours.index)]
+        described = data[data["description"].str.len() > 0].sort_values("month", kind="stable")
+        latest_desc = described.groupby(["constraint_id", "limit"])["description"].last()
+        top = data.groupby(["constraint_id", "limit"], sort=False)["hours_bound"].sum().reset_index()
+        top["description"] = [
+            latest_desc.get((cid, lv), "") for cid, lv in zip(top["constraint_id"], top["limit"])
+        ]
+        top["id_hours"] = top["constraint_id"].map(id_hours)
+        top = top.sort_values(["id_hours", "constraint_id", "hours_bound"],
+                              ascending=[False, True, False], kind="stable")
         if not top.empty:
             months = sorted(constraint_data["month"].unique())
             heatmap = {}
-            for _, row in top.iterrows():
-                cid = row["constraint_id"]
+            for cid in id_hours.index:
                 monthly_hours = []
                 for m in months:
                     match = constraint_data[
