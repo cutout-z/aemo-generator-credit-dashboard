@@ -1,5 +1,13 @@
 # BRIEF — AEMO credit dashboard redesign, pass 1
 
+> **Finished record, not a live task.** Pass 1 landed on 2026-09-30 (the "design step" commits and
+> `design/screens/after-*.png`). The rules from it that still hold are in `AGENTS.md` § Presentation, and
+> where the two differ `AGENTS.md` wins. Kept because `tailwind.config.js`,
+> `scripts/verify-interactions.py` and `docs/index.html` cite its steps. Out of date below: the test
+> baseline and `pytest -q` as the test command (the bar is `AGENTS.md` § Gates), "AGENTS.md forbids
+> the trees" (it no longer does), and § Evidence's pinned tests: no test reads `populateFilters()`'s
+> region options any more, and the panel-id pins are in `design/page-reference.md` § Pitfalls.
+
 Paste this whole file as the FIRST message to the coding agent, with the project folder
 (your clone of this repo) open. Read `CLAUDE.md` → `AGENTS.md` (the contract) before
 writing code. They load automatically; this file is the task.
@@ -33,7 +41,7 @@ pass on a sibling dashboard delivered exactly that and nothing visible changed o
 | `design/design-tokens.md` | The seven rules (colour = entity, contrast floor, explicit chart heights, …) |
 | `design/tokens.html` | **The proof page** — palette, type scale and every component class rendered live. Open it first. |
 | `assets/js/chart-tokens.js` | How Plotly gets its colours: `ChartTokens.layout({height})`, `.color(name)`, `.series(...)`, `.swatchStyle(name)`, `.HEIGHTS` |
-| `~/Design/ai-dc-frontend` (:9300) | The reference gallery where these blocks were chosen and the variants decided. Same language, different app — match it, do not copy its markup wholesale. |
+| The owner's reference gallery (private) | The reference gallery where these blocks were chosen and the variants decided. Same language, different app — match it, do not copy its markup wholesale. |
 
 Rules that matter most here: **colour belongs to an entity, not to a series index**; status is never
 colour alone (dot **and** word); `--faint` is the floor for 12px text; every chart gets an explicit
