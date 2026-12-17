@@ -1197,8 +1197,17 @@ def _aggregate_station_monthly(
                 captured_price.append(round(float(weighted), 2))
             else:
                 captured_price.append(None)
-            rrp_vals = month_data["avg_rrp"].dropna()
-            avg_rrp.append(round(float(rrp_vals.mean()), 2) if not rrp_vals.empty else None)
+            # Regional average weighted by the same generation as the captured price
+            # (members with a captured price and output), so the ratio compares like with
+            # like: an unweighted mean let an idle member move it (credit-20261217-35;
+            # assets/js/portfolio.js applies the same rule to portfolios).
+            rrp_rows = valid.dropna(subset=["avg_rrp"])
+            rrp_rows = rrp_rows[rrp_rows["generation_mwh"] > 0]
+            rrp_gen = float(rrp_rows["generation_mwh"].sum())
+            avg_rrp.append(
+                round(float((rrp_rows["avg_rrp"] * rrp_rows["generation_mwh"]).sum() / rrp_gen), 2)
+                if rrp_gen > 0 else None
+            )
             cp_val = captured_price[-1]
             ar_val = avg_rrp[-1]
             if cp_val and ar_val and ar_val != 0:
@@ -1234,6 +1243,7 @@ def _aggregate_station_monthly(
     if has_price:
         result["captured_price"] = captured_price
         result["avg_rrp"] = avg_rrp
+        result["avg_rrp_weighting"] = "generation"
         result["price_capture_ratio"] = pcr
 
     # S3-11: station monthly revenue is the SUM of member-unit revenues, each

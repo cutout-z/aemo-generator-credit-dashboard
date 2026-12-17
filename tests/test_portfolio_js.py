@@ -40,12 +40,13 @@ const units = new Map(index.filter(g => g.type !== 'station').map(g => [g.duid, 
 const load = f => JSON.parse(fs.readFileSync(path.join(D, 'generators', f + '.json')));
 const near = (a, b, tol) => (a == null && b == null) || (a != null && b != null && Math.abs(a - b) <= tol);
 const bad = [];
-let stations = 0, noMonthly = 0, econCompared = 0, econMarked = 0;
+let stations = 0, noMonthly = 0, econCompared = 0, econMarked = 0, rrpCompared = 0, rrpMarked = 0;
 for (const st of index.filter(g => g.type === 'station')) {
     const s = load(st.file);
     if (!s.monthly) { noMonthly++; continue; }
     stations++;
     if (s.monthly.econ_curtailment_weighting === 'energy') econMarked++;
+    if (s.monthly.avg_rrp_weighting === 'generation') rrpMarked++;
     const members = s.duids.map(d => ({ entry: units.get(d), doc: load(units.get(d).file || d) }));
     const p = P.combine(members, { batteriesInCF: true });
     const n = members.length, sm = s.monthly, pm = p.monthly;
@@ -88,7 +89,21 @@ for (const st of index.filter(g => g.type === 'station')) {
             const cpTol = 0.011 + (pricedGen > 0.5 * priced.length ? 0.5 * spread / (pricedGen - 0.5 * priced.length) : Infinity);
             const unrebuildable = pcp == null && pricedGen === 0;
             if (!unrebuildable && !near(cp, pcp, cpTol)) flag('captured price', i, cp, pcp);
-            if (!near(sm.avg_rrp[i], pm.avg_rrp[i], 0.011)) flag('average RRP', i, sm.avg_rrp[i], pm.avg_rrp[i]);
+            // The average RRP is generation-weighted like the captured price (credit-20261217-35), so
+            // the same whole-MWh rounding bounds it. Stations published before that rule carry no
+            // marker and an unweighted mean the combiner no longer computes: compared once marked.
+            if (sm.avg_rrp_weighting === 'generation') {
+                rrpCompared++;
+                const rrpRows = members.map(x => { const mm = x.doc.monthly || {}; const k = (mm.months || []).indexOf(m);
+                    return k < 0 ? null : { cp: (mm.captured_price || [])[k], rrp: (mm.avg_rrp || [])[k], gen: mm.generation_mwh[k] }; })
+                    .filter(r => r && r.cp != null && r.rrp != null && r.gen > 0);
+                const rrpGen = rrpRows.reduce((a, r) => a + r.gen, 0);
+                const rref = sm.avg_rrp[i] != null ? sm.avg_rrp[i] : pm.avg_rrp[i];
+                const rspread = rrpRows.reduce((a, r) => a + Math.abs(r.rrp - (rref || 0)), 0);
+                const rrpTol = 0.011 + (rrpGen > 0.5 * rrpRows.length ? 0.5 * rspread / (rrpGen - 0.5 * rrpRows.length) : Infinity);
+                const rrpUnrebuildable = pm.avg_rrp[i] == null && rrpGen === 0;
+                if (!rrpUnrebuildable && !near(sm.avg_rrp[i], pm.avg_rrp[i], rrpTol)) flag('average RRP', i, sm.avg_rrp[i], pm.avg_rrp[i]);
+            }
         }
         if (sm.revenue_mlf_status && sm.revenue_mlf_status[i] !== pm.revenue_mlf_status[i]) flag('MLF status', i, sm.revenue_mlf_status[i], pm.revenue_mlf_status[i]);
         if (sm.revenue_loss_adjusted_aud && !near(sm.revenue_loss_adjusted_aud[i], pm.revenue_loss_adjusted_aud[i], genTol + 1)) flag('loss-adjusted revenue', i, sm.revenue_loss_adjusted_aud[i], pm.revenue_loss_adjusted_aud[i]);
@@ -107,7 +122,7 @@ for (const st of index.filter(g => g.type === 'station')) {
     const sk = Object.keys(s.mlf_by_duid || {}).sort().join(), pk = Object.keys(p.mlf_by_duid || {}).sort().join();
     if (sk !== pk) bad.push(`${st.file} MLF members ${sk} vs ${pk}`);
 }
-const kinds = {}; bad.forEach(b => { const k = b.split(' ').slice(2).join(' ').split(':')[0]; kinds[k] = (kinds[k] || 0) + 1; }); console.log(JSON.stringify({ stations, noMonthly, econCompared, econMarked, kinds, bad: bad.slice(0, 15), badCount: bad.length }));
+const kinds = {}; bad.forEach(b => { const k = b.split(' ').slice(2).join(' ').split(':')[0]; kinds[k] = (kinds[k] || 0) + 1; }); console.log(JSON.stringify({ stations, noMonthly, econCompared, econMarked, rrpCompared, rrpMarked, kinds, bad: bad.slice(0, 15), badCount: bad.length }));
 """
 
 
@@ -119,6 +134,9 @@ def test_every_station_rebuilds_from_its_unit_files():
     # rule (the first lane run after it landed); once any carries the marker, it must bite.
     if res["econMarked"]:
         assert res["econCompared"] > 0, res
+    # Likewise the generation-weighted average RRP (credit-20261217-35).
+    if res["rrpMarked"]:
+        assert res["rrpCompared"] > 0, res
 
 
 # The pipeline and the combiner on the same units: generate_all writes the unit files and the
@@ -300,3 +318,84 @@ def test_full_commercial_use_reads_the_units_own_stage():
     assert r["oneRow"] == {"date": "2026-09-01", "commissioning": False}
     assert r["future"] == {"date": None, "commissioning": False}
     assert r["commissioningAhead"] == {"date": "2026-12-01", "commissioning": True}
+
+
+# credit-20261217-35: the regional average a portfolio or station compares its captured price with
+# is weighted by the captured price's generation. The unweighted mean of members' averages let an
+# idle member (TORRB2, 0 MWh) or a member in another region move it.
+RRP_UNIT = r"""
+const P = require(process.env.PORTFOLIO_JS);
+const doc = (cols) => ({ monthly: Object.assign({ months: ['2026-10'] }, cols) });
+const wind = { duid: 'WIND1', fuel_category: 'Wind', capacity_mw: 100, region: 'VIC1' };
+const solar = { duid: 'SOLAR1', fuel_category: 'Solar', capacity_mw: 50, region: 'NSW1' };
+const idle = { duid: 'IDLE1', fuel_category: 'Battery', capacity_mw: 50, region: 'SA1' };
+const p = P.combine([
+    { entry: wind, doc: doc({ generation_mwh: [7200], revenue_aud: [1], captured_price: [60], avg_rrp: [80], price_capture_ratio: [0.75] }) },
+    { entry: solar, doc: doc({ generation_mwh: [3600], revenue_aud: [1], captured_price: [40], avg_rrp: [100], price_capture_ratio: [0.4] }) },
+    { entry: idle, doc: doc({ generation_mwh: [0], revenue_aud: [0], captured_price: [null], avg_rrp: [30], price_capture_ratio: [null] }) },
+]);
+const none = P.combine([{ entry: idle, doc: doc({ generation_mwh: [0], revenue_aud: [0], captured_price: [null], avg_rrp: [30] }) }]);
+console.log(JSON.stringify({ m: p.monthly, none: none.monthly }));
+"""
+
+
+def test_portfolio_average_rrp_is_generation_weighted_across_regions():
+    r = run_node(RRP_UNIT)
+    m = r["m"]
+    # Captured: (60·7200 + 40·3600) / 10800 = 53.33. Average on the same weights:
+    # (80·7200 + 100·3600) / 10800 = 86.67; the unweighted mean with the idle member was 70.
+    assert m["captured_price"] == [53.33]
+    assert m["avg_rrp"] == [86.67]
+    assert m["price_capture_ratio"] == [pytest.approx(53.33 / 86.67, abs=1e-4)]
+    assert m["avg_rrp_weighting"] == "generation"
+    # No generation: no average, no ratio.
+    assert r["none"]["avg_rrp"] == [None] and r["none"]["price_capture_ratio"] == [None]
+
+
+RRP_PIPELINE = r"""
+const fs = require('fs'), path = require('path');
+const P = require(process.env.PORTFOLIO_JS);
+const dir = process.env.GEN_DIR;
+const load = f => JSON.parse(fs.readFileSync(path.join(dir, f + '.json')));
+const station = load('station_Rrp_Station');
+const members = station.duids.map(d => ({ entry: JSON.parse(process.env.ENTRIES)[d], doc: load(d) }));
+const p = P.combine(members, { batteriesInCF: true });
+console.log(JSON.stringify({ pipeline: station.monthly, browser: p.monthly }));
+"""
+
+
+def test_station_average_rrp_matches_the_browser_rule(tmp_path):
+    import pandas as pd
+
+    from src.generate_json import generate_all
+
+    caps = {"GEN_A": 100.0, "GEN_B": 300.0, "GEN_C": 50.0}
+    generators = pd.DataFrame({
+        "DUID": list(caps), "STATION_NAME": ["Rrp Station"] * 3, "REGION": ["NSW1"] * 3,
+        "FUEL_CATEGORY": ["Solar"] * 3, "CAPACITY_MW": list(caps.values()),
+        "TECHNOLOGY": ["Solar"] * 3, "CONNECTION_POINT": ["CP_A", "CP_B", "CP_C"],
+    })
+    nan = float("nan")
+    monthly = pd.DataFrame({
+        "duid": ["GEN_A", "GEN_B", "GEN_C"], "month": ["2026-10"] * 3,
+        "generation_mwh": [1000.0, 3000.0, 0.0], "revenue_aud": [60000.0, 240000.0, 0.0],
+        "capacity_factor": [0.01, 0.01, 0.0],
+        "captured_price": [60.0, 80.0, nan], "avg_rrp": [50.0, 70.0, 20.0],
+        "price_capture_ratio": [1.2, 80 / 70, nan],
+    })
+    out = tmp_path / "generators"
+    generate_all(generators, monthly_aggregates=monthly, output_dir=str(out))
+    entries = {d: {"duid": d, "fuel_category": "Solar", "capacity_mw": c, "region": "NSW1"} for d, c in caps.items()}
+    proc = subprocess.run(
+        [NODE, "-e", RRP_PIPELINE], capture_output=True, text=True, timeout=60,
+        env={"PORTFOLIO_JS": str(JS), "GEN_DIR": str(out), "ENTRIES": json.dumps(entries)},
+    )
+    assert proc.returncode == 0, proc.stderr
+    r = json.loads(proc.stdout)
+    # (50·1000 + 70·3000) / 4000 = 65; the old unweighted mean with idle GEN_C was 46.67.
+    assert r["pipeline"]["avg_rrp"] == [65.0]
+    assert r["pipeline"]["avg_rrp_weighting"] == "generation"
+    assert r["pipeline"]["captured_price"] == [75.0]
+    assert r["pipeline"]["price_capture_ratio"] == [pytest.approx(75 / 65, abs=1e-4)]
+    assert r["browser"]["avg_rrp"] == r["pipeline"]["avg_rrp"]
+    assert r["browser"]["price_capture_ratio"] == r["pipeline"]["price_capture_ratio"]
