@@ -89,8 +89,27 @@ def _peers_payload() -> dict:
     same build; the page asks for it only when run_status.json says a run wrote it)."""
     sys.path.insert(0, str(REPO))
     from src.peers import build_peers
+    return build_peers(_nem_docs())
+
+
+def _nem_docs() -> list[dict]:
     docs = [json.loads(p.read_text()) for p in sorted((REPO / "docs" / "data" / "generators").glob("*.json"))]
-    return build_peers([d for d in docs if isinstance(d, dict) and d.get("market", "NEM") == "NEM"])
+    return [d for d in docs if isinstance(d, dict) and d.get("market", "NEM") == "NEM"]
+
+
+def _peer_units(payload: dict) -> tuple[str, str, str]:
+    """Two coal units the payload ranks within their region (one region), and a unit with a full
+    window that it does not rank, all taken from the payload rather than named, so a unit losing
+    its rank (an outage month, a rule change) does not break the check."""
+    coal = sorted((k for k, u in payload["units"].items() if u.get("group") == "coal" and u["scope"] != "NEM"),
+                  key=lambda k: (payload["units"][k]["scope"], k))
+    region = payload["units"][coal[0]]["scope"]
+    unit, other = [k for k in coal if payload["units"][k]["scope"] == region][:2]
+    end = payload["window"]["end"]
+    unranked = next(d["duid"] for d in _nem_docs()
+                    if d.get("duid") and not d.get("type") and d["duid"] not in payload["units"]
+                    and ((d.get("monthly") or {}).get("months") or [None])[-1] == end)
+    return unit, other, unranked
 
 
 def peer_checks(b, errors: list[str]) -> None:
@@ -103,8 +122,9 @@ def peer_checks(b, errors: list[str]) -> None:
     status = json.loads(status_path.read_text()) if status_path.exists() else {}
     status.setdefault("outputs", {})["peers_file"] = True
     as_json = lambda body: {"status": 200, "content_type": "application/json", "body": json.dumps(body)}
-    unit, other = "LYA2", "YWPS2"
-    expect = f"{unit} ranked among {payload['units'][unit]['n']} {payload['units'][unit]['scope']} coal peers"
+    unit, other, unranked = _peer_units(payload)
+    region = payload["units"][unit]["scope"]
+    expect = f"{unit} ranked among {payload['units'][unit]['n']} {region} coal peers"
 
     ctx = b.new_context(viewport={"width": 1440, "height": 960})
     pg = ctx.new_page()
@@ -133,9 +153,37 @@ def peer_checks(b, errors: list[str]) -> None:
     gen = pg.evaluate("document.querySelectorAll('#kpiGenSub [data-peer]').length")
     notes = pg.evaluate("(document.getElementById('chartCapacity').layout.annotations || []).map(a => a.text)")
     foot = pg.text_content("#kpiFoot")
-    check("VIC1 coal peers" in cf and gen == 0 and any(str(t).startswith("Peer median") for t in notes)
-          and "among VIC1 coal units" in foot, "peers: ranks and peer median added when the file arrives",
+    check(f"{region} coal peers" in cf and gen == 0 and any(str(t).startswith("Peer median") for t in notes)
+          and f"among {region} coal units" in foot, "peers: ranks and peer median added when the file arrives",
           f"{expect}: '{cf}', chart {notes}")
+    ctx.close()
+
+    # A unit the file does not rank gets the reason once the file arrives, not only on a later draw.
+    ctx = b.new_context(viewport={"width": 1440, "height": 960})
+    pg = ctx.new_page()
+    pg.on("pageerror", lambda e: errors.append(str(e)[:160]))
+    held = []
+    pg.route("**/data/run_status.json", lambda r: r.fulfill(**as_json(status)))
+    pg.route("**/data/peers.json", lambda r: held.append(r))
+    pg.goto(BASE + "#" + unranked, wait_until="domcontentloaded")
+    try:
+        pg.wait_for_function("(() => { const e = document.getElementById('chartCapacity'); return e && e.data; })()",
+                             timeout=20000)
+    except Exception:   # noqa: BLE001 - the foot check below reports it
+        pass
+    pg.wait_for_timeout(500)
+    before = pg.text_content("#kpiFoot") or ""
+    for r in held:
+        r.fulfill(**as_json(payload))
+    try:
+        pg.wait_for_function("(document.getElementById('kpiFoot').textContent || '').includes('No peer percentile')",
+                             timeout=10000)
+    except Exception:   # noqa: BLE001 - reported below
+        pass
+    after = pg.text_content("#kpiFoot") or ""
+    check(len(held) == 1 and "No peer percentile" not in before and "No peer percentile" in after,
+          "peers: an unranked unit gets the reason when the file arrives",
+          f"{unranked}: {len(held)} held request(s), foot after '{after[-160:]}'")
     ctx.close()
 
     ctx = b.new_context(viewport={"width": 1440, "height": 960})
@@ -163,7 +211,7 @@ def peer_checks(b, errors: list[str]) -> None:
         second = pg.text_content("#kpiCFSub [data-peer]")
     except Exception:   # noqa: BLE001 - a missing rank is the failure this check reports
         second = ""
-    check(first == 0 and failed >= 1 and len(asked) > failed and "coal peers" in second,
+    check(first == 0 and failed >= 1 and len(asked) > failed and f"{region} coal peers" in second,
           "peers: a failed fetch is tried again on the next unit",
           f"{unit}: {failed} failed request(s), {first} ranks; {other}: {len(asked) - failed} more, '{second}'")
     ctx.close()

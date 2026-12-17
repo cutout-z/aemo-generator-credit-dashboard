@@ -28,7 +28,13 @@ Basis, also written into the file so the page can say it:
   block fall back to the fuel; anything else of unknown or mixed type (a
   Gen Info "Other", landfill gas listed as a gas turbine, two technologies
   on one DUID, gas or hydro before the detail is published) gets no group:
-  no rank, no peer line, and is nobody's peer.
+  no rank, no peer line, and is nobody's peer. One mix is one kind of plant:
+  gas turbines and the steam turbine of a combined cycle listed as separate
+  Gen Info units of one DUID (CPSA: CCGT, CCGT, Steam Turbine) are combined-cycle
+  gas.
+* A group with too few counted units ranks nobody. With Gen Info's detail
+  published, gas steam turbine counts 5 units across the NEM, so none has the
+  5 others a rank needs; the file names such groups (groups_unranked).
 * Peers: the other counted units of the same group in the same region; when
   there are fewer than MIN_PEERS, the same group across the NEM. Fewer than
   MIN_PEERS there too: no percentile.
@@ -41,7 +47,15 @@ Basis, also written into the file so the page can say it:
 * median_cf: the peers' median capacity factor, the chart's reference line.
 * capacity_ratio: registered over Gen Info capacity, published only when
   they differ by 20% or more, because the per-MW and capacity factor ranks
-  divide by the registered figure.
+  divide by the registered figure. The registered figure is CAPACITY_MW, which
+  already carries the dashboard's capacity corrections (config.CAPACITY_OVERRIDES,
+  marked capacity_override on the unit file), so a corrected unit is ranked on
+  its corrected MW.
+* rule_version: bumped whenever a rule above changes what the file holds, so a
+  check of the published file against this code compares like with like.
+* No Gen Info, no file: without the register coal, gas and hydro have no group
+  and a commissioning unit cannot be told from a settled one, so write_peers
+  writes nothing when no unit file carries a Gen Info block.
 
 Stations and portfolios get no percentile: their members are already units.
 """
@@ -63,6 +77,10 @@ WINDOW_MONTHS = 12
 RAMP_MONTHS = 12
 CAPACITY_GAP = 1.2
 SETTLED_STATUSES = frozenset({"In Service", "Announced Withdrawal"})
+# Bump when a rule changes what peers.json holds (groups, counting, ranks). tests/test_outputs.py
+# compares the published file with this code's output only when the versions agree, and fails when
+# the last run (run_status.json outputs.peers_rule_version) was this version but the file is not.
+RULE_VERSION = 2
 
 # Gen Info (Technology Type, Technology Detail) -> (the Registration List fuel it must agree with,
 # the group's name). A None detail matches any detail.
@@ -77,6 +95,11 @@ TECH_GROUPS = {
     ("Solar PV", None): ("Solar", "solar"),
     ("Wind", None): ("Wind", "wind"),
     ("Battery Storage", None): ("Battery", "battery"),
+}
+# Several Gen Info units on one DUID that make one kind of plant: a combined cycle's gas turbines
+# and its steam turbine (CPSA lists CCGT, CCGT and Steam Turbine).
+MIXED_KINDS = {
+    frozenset({("Gas Turbine", "CCGT"), ("Gas Turbine", "Steam Turbine")}): ("Gas Turbine", "CCGT"),
 }
 # A unit with no Gen Info block: only these fuels name one kind of plant.
 FUEL_GROUPS = {"Solar": "solar", "Wind": "wind", "Battery": "battery"}
@@ -109,7 +132,10 @@ def peer_group(doc: dict) -> str | None:
         return FUEL_GROUPS.get(fuel)
     kinds = {(u.get("technology"), u.get("technology_detail")) for u in units}
     if len(kinds) != 1:
-        return None
+        kind = MIXED_KINDS.get(frozenset(kinds))
+        if kind is None:
+            return None
+        kinds = {kind}
     tech, detail = kinds.pop()
     hit = TECH_GROUPS.get((tech, detail)) or TECH_GROUPS.get((tech, None))
     if hit is None or hit[0] != fuel:
@@ -247,8 +273,19 @@ def build_peers(docs: list[dict]) -> dict | None:
                 entry["n_mlf"] = len(mlf_peers)
         out_units[duid] = entry
 
+    # Groups with counted units but no rank: each unit has fewer than MIN_PEERS others NEM-wide.
+    ranked_groups = {u["group"] for u in out_units.values()}
+    unranked = {g: len(duids) for (scope, g), duids in sorted(groups.items())
+                if scope == "NEM" and g not in ranked_groups}
+    too_few = "".join(
+        f" {g[0].upper() + g[1:]} counts {n} unit{'s' if n != 1 else ''} NEM-wide, fewer than "
+        f"{MIN_PEERS} others each, so none is ranked."
+        for g, n in unranked.items()
+    )
+
     return {
         "scope": "peer_percentiles",
+        "rule_version": RULE_VERSION,
         "window": {"start": window[0], "end": window[-1], "months": WINDOW_MONTHS},
         "mlf_fy": mlf_fy,
         "min_peers": MIN_PEERS,
@@ -261,13 +298,32 @@ def build_peers(docs: list[dict]) -> dict | None:
             f"{WINDOW_MONTHS} months of generation, capacity factor and revenue published in the "
             f"window, with output for at least {RAMP_MONTHS} months before it and no Gen Info unit "
             "still commissioning. Revenue is per registered MW, capacity factor is the mean of "
-            "the monthly values, MLF is the latest final factor."
+            "the monthly values, MLF is the latest final factor. A combined cycle whose gas and "
+            "steam turbines Gen Info lists as separate units of one DUID counts as combined-cycle "
+            "gas." + too_few
         ),
+        "groups_unranked": unranked,
         "units_total": len(units),
         "units_counted": len(counted),
         "left_out": dict(sorted(left_out.items())),
         "units": out_units,
     }
+
+
+def published_check(published: dict, last_run_outputs: dict | None) -> str:
+    """How to check a published peers.json against this code's rebuild of the same unit files.
+
+    "compare": the file was built by these rules, so it must equal the rebuild. "earlier_rules": an
+    earlier rule version built it and no run of this version has happened since (a rule change on
+    its way to the lane), so equality would block the change forever. "stale": the last run was
+    this version (run_status.json outputs.peers_rule_version) yet the file is not, so the run did
+    not write what the page reads.
+    """
+    if published.get("rule_version", 1) == RULE_VERSION:
+        return "compare"
+    if (last_run_outputs or {}).get("peers_rule_version") == RULE_VERSION:
+        return "stale"
+    return "earlier_rules"
 
 
 def write_peers(gen_dir: str | Path, docs_dir: str | Path, market: str = "NEM") -> Path | None:
@@ -288,6 +344,12 @@ def write_peers(gen_dir: str | Path, docs_dir: str | Path, market: str = "NEM") 
             continue
         if isinstance(doc, dict) and doc.get("market", "NEM") == market:
             docs.append(doc)
+    units = [d for d in docs if d.get("duid") and not d.get("type")]
+    if units and not any(_gen_info_units(d) for d in units):
+        # Without the register coal, gas and hydro have no group and commissioning units read as
+        # settled: ranks built so would be wrong, not just fewer.
+        logger.warning("No unit file carries Gen Info; %s not written (left as it was)", ARTIFACT_FILENAME)
+        return None
     payload = build_peers(docs)
     if not payload or not payload["units"]:
         logger.warning("No peer percentiles to publish; %s left as it was", ARTIFACT_FILENAME)

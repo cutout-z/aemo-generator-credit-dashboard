@@ -424,7 +424,7 @@
                     <div class="chart-tooltip">
                         <div class="tooltip-title">Methodology</div>
                         <div class="tooltip-formula">CF = MWh_actual / (MW_registered × hours_in_month)</div>
-                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same kind of plant in its region (NEM-wide when the region has fewer than 5 others), by AEMO’s Generation Information technology (coal, open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped or run-of-river hydro, solar, wind, battery), with all 12 months published. A unit of unknown or mixed type, or one still commissioning (output for under 12 months before the window, or listed by Gen Info as not yet in service), has no line and is nobody’s peer. A station or portfolio has no peer line. MW_registered is the registered capacity (Reg Cap) in AEMO’s Registration List, except for a few units where this dashboard corrects a stale or unit-level List figure; the capacity line says corrected and gives the List’s figure beside it. A station divides each month’s output by the registered MW of the members that reported that month; a portfolio does the same and leaves out batteries, whose files report discharge only. On a unit’s page, when AEMO’s Generation Information register differs from the List by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
+                        Ratio of actual output to theoretical maximum. The dashed line is the median 12-month capacity factor of this unit’s peers: units of the same kind of plant in its region (NEM-wide when the region has fewer than 5 others), by AEMO’s Generation Information technology (coal, open-cycle gas, combined-cycle gas, gas steam turbine, dam, pumped or run-of-river hydro, solar, wind, battery), with all 12 months published. A combined cycle whose gas and steam turbines Gen Info lists as separate units of one DUID counts as combined-cycle gas. A unit of unknown or other mixed type, or one still commissioning (output for under 12 months before the window, or listed by Gen Info as not yet in service), has no line and is nobody’s peer. A kind of plant with fewer than 6 counted units NEM-wide ranks nobody, so has no line: over the November 2025 – October 2026 window that is gas steam turbine (5 units) and pumped hydro (3). A station or portfolio has no peer line. MW_registered is the registered capacity (Reg Cap) in AEMO’s Registration List, except for a few units where this dashboard corrects a stale or unit-level List figure; the capacity line says corrected and gives the List’s figure beside it. A station divides each month’s output by the registered MW of the members that reported that month; a portfolio does the same and leaves out batteries, whose files report discharge only. On a unit’s page, when AEMO’s Generation Information register differs from the List by 20% or more, the capacity line above flags it; station and portfolio pages make no such comparison.
                         <div class="tooltip-caveat">Low CF may reflect weather, curtailment, outages, or commissioning ramp-up.</div>
                     </div>
                 </div>
@@ -2130,8 +2130,10 @@ function peerMedianLine(data) {
 }
 
 // Ranks that arrive after the unit is drawn: redo the KPI row and add the chart's peer line.
+// A unit with no rank still gets the reason in the KPI foot; only a station or portfolio, which has
+// no rank or reason, is left as drawn.
 function addPeerContext(data) {
-    if (!peerFor(data, peersData)) return;
+    if (!peersData || !data || data.type || !data.duid) return;
     renderKPIs(data);
     const el = document.getElementById('chartCapacity');
     const bench = peerMedianLine(data);
@@ -2156,6 +2158,16 @@ function peerGroupName(peer) {
     return String(peer.group || peer.fuel || '').toLowerCase();
 }
 
+// Groups the file ranks nobody in (gas steam turbine: 5 units NEM-wide, 4 others each), for the
+// no-rank reason, so a unit of one reads why rather than a bare rule.
+function unrankedGroupsNote(peers) {
+    const g = (peers && peers.groups_unranked) || {};
+    const names = Object.keys(g);
+    if (!names.length) return '';
+    return '; ' + names.map(k => k + ' (' + g[k] + ' unit' + (g[k] === 1 ? '' : 's') + ' NEM-wide)').join(' and ') +
+        (names.length === 1 ? ' has' : ' have') + ' too few to rank any unit';
+}
+
 function peerRankText(pct, n, peer) {
     const rank = pct <= 0 ? 'Lowest' : pct >= 100 ? 'Highest' : ordinal(pct) + ' percentile';
     const scope = peer.scope === 'NEM' ? 'NEM-wide' : peer.scope;
@@ -2166,6 +2178,21 @@ function peerRankText(pct, n, peer) {
 function genInfoCommissioning(data) {
     const units = (data && data.gen_info && Array.isArray(data.gen_info.units)) ? data.gen_info.units : [];
     return units.some(u => u && u.commitment_status !== 'In Service' && u.commitment_status !== 'Announced Withdrawal');
+}
+
+// A station's output is its members' sum and the file has no Gen Info block, so its change on last
+// year needs each member's own record (members: first month of output, Gen Info statuses): a member
+// with output for under a year before the earlier year, listed as commissioning, or of unknown status
+// (no record, or a run without Gen Info) stops the comparison, the unit rule applied to every member
+// (Tallawarra B beside A, a battery added to a solar or wind farm read as the station's growth). A
+// member with no output on record added nothing to either year, so it does not stop it.
+function stationMemberRamping(data, prevStart) {
+    const members = Array.isArray(data.members) ? data.members : [];
+    if (!members.length) return true;
+    const settledBy = monthShift(prevStart, -12);
+    return members.some(u => !u || (u.first_output_month && u.first_output_month > settledBy) ||
+        !Array.isArray(u.gen_info_statuses) ||
+        u.gen_info_statuses.some(s => s !== 'In Service' && s !== 'Announced Withdrawal'));
 }
 
 function monthShift(mo, delta) {
@@ -2195,6 +2222,7 @@ function yoyContext(data) {
     if (data.type) {
         const basis = pick('capacity_basis_mw', cur.concat(prev));
         if (!basis.every(ok) || basis.some(b => b !== basis[0])) return null;
+        if (stationMemberRamping(data, prev[0])) return null;
     }
     // Neither year may hold commissioning: the earlier one must start at least 12 months after the
     // first month of output, and Gen Info must not list a unit as still commissioning, the rule
@@ -2245,7 +2273,7 @@ function kpiContextHTML(data, peers) {
     if (!p) {
         out.foot = ' No peer percentile for this unit: ranks need all 12 months of ' + win +
             ' published, a year of output before them, a known kind of plant (Gen Info technology) and at least ' +
-            (peers.min_peers || 5) + ' other units of it.';
+            (peers.min_peers || 5) + ' other units of it' + unrankedGroupsNote(peers) + '.';
         return out;
     }
     // Generation is not ranked: within a group its rank only tracked unit size.

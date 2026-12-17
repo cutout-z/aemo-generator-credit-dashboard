@@ -25,7 +25,7 @@ import json
 import pandas as pd
 import pytest
 
-from src.peers import MIN_PEERS, RAMP_MONTHS, build_peers, peer_group, write_peers
+from src.peers import MIN_PEERS, RAMP_MONTHS, RULE_VERSION, build_peers, peer_group, published_check, write_peers
 from tests.page_js import PAGE, run
 
 MONTHS = [f"2025-{m:02d}" for m in range(1, 13)] + [f"2026-{m:02d}" for m in range(1, 13)]
@@ -180,8 +180,11 @@ def test_unit_files_carry_gen_info_technology_detail():
 
 
 def test_two_technologies_on_one_duid_have_no_group():
+    # CCGT with Steam Turbine is one combined cycle (test below); other mixes are no one kind of plant.
     doc = _doc("X", fuel="Fossil")
-    doc["gen_info"] = {"units": _gen_info("Gas Turbine", "CCGT")["units"] + _gen_info("Gas Turbine", "Steam Turbine")["units"]}
+    doc["gen_info"] = {"units": _gen_info("Gas Turbine", "OCGT")["units"] + _gen_info("Gas Turbine", "CCGT")["units"]}
+    assert peer_group(doc) is None
+    doc["gen_info"] = {"units": _gen_info("Coal")["units"] + _gen_info("Gas Turbine", "Steam Turbine")["units"]}
     assert peer_group(doc) is None
 
 
@@ -231,7 +234,7 @@ def test_capacity_ratio_is_published_only_on_a_20_percent_gap():
 def test_write_peers_logs_unreadable_unit_files(tmp_path, caplog):
     gen = tmp_path / "generators"
     gen.mkdir()
-    for d in _fleet(6):
+    for d in _fleet(6, tech="Solar PV"):
         (gen / f"{d['duid']}.json").write_text(json.dumps(d))
     (gen / "BROKEN.json").write_text("{not json")
     with caplog.at_level(logging.WARNING, logger="src.peers"):
@@ -252,8 +255,9 @@ def test_generate_all_writes_peers_json(tmp_path):
     monthly = pd.DataFrame(rows, columns=["duid", "month", "generation_mwh", "capacity_factor"])
     monthly["revenue_aud"] = monthly["generation_mwh"] * 50.0
     out = tmp_path / "generators"
+    gen_info = _gen_info_rows(duids)
     report = {}
-    generate_all(generators, monthly_aggregates=monthly, output_dir=str(out), report=report)
+    generate_all(generators, monthly_aggregates=monthly, output_dir=str(out), report=report, gen_info=gen_info)
     assert report == {"peers_file": True}
     p = json.loads((tmp_path / "peers.json").read_text())
     assert p["units"]["S5"]["pct"]["capacity_factor"] == 100
@@ -267,7 +271,7 @@ def test_generate_all_writes_peers_json(tmp_path):
     # A run that ranks nobody leaves the old file, and reports that this run's ranks are not in it.
     report = {}
     generate_all(generators, monthly_aggregates=monthly[monthly["month"] == MONTHS[-1]],
-                 output_dir=str(out), report=report)
+                 output_dir=str(out), report=report, gen_info=gen_info)
     assert (tmp_path / "peers.json").read_text() == before
     assert report == {"peers_file": False}
 
@@ -275,15 +279,109 @@ def test_generate_all_writes_peers_json(tmp_path):
 def test_write_peers_without_rankable_units_writes_nothing(tmp_path):
     gen = tmp_path / "generators"
     gen.mkdir()
-    (gen / "A.json").write_text(json.dumps(_doc("A")))
+    (gen / "A.json").write_text(json.dumps(_doc("A", gen_info=_gen_info("Solar PV"))))
     assert write_peers(gen, tmp_path) is None
     assert not (tmp_path / "peers.json").exists()
 
 
+def _gen_info_rows(duids, tech="Solar PV", detail=None, status="In Service"):
+    return pd.DataFrame([{"duid": d, "unit_id": f"9{i}", "technology": tech, "technology_detail": detail,
+                          "commitment_status": status, "capacity_mw": 100.0} for i, d in enumerate(duids)])
+
+
+def test_no_gen_info_no_peers_file(tmp_path, caplog):
+    # Without the register coal, gas and hydro have no group and commissioning units read as settled.
+    gen = tmp_path / "generators"
+    gen.mkdir()
+    for d in _fleet(6) + _fleet(6, fuel="Fossil", prefix="COAL"):
+        (gen / f"{d['duid']}.json").write_text(json.dumps(d))
+    with caplog.at_level(logging.WARNING, logger="src.peers"):
+        assert write_peers(gen, tmp_path) is None
+    assert not (tmp_path / "peers.json").exists()
+    assert "No unit file carries Gen Info" in caplog.text
+    for d in _fleet(6, tech="Solar PV"):                           # the same fleet with the register
+        (gen / f"{d['duid']}.json").write_text(json.dumps(d))
+    assert write_peers(gen, tmp_path) is not None
+
+
+# CPSA (Osborne) as AEMO's Generation Information register lists it: two gas turbines and the steam
+# turbine of one combined cycle, three Gen Info units on one DUID.
+CPSA_ROWS = [
+    {"duid": "CPSA", "unit_id": "105401", "technology": "Gas Turbine", "technology_detail": "CCGT",
+     "commitment_status": "In Service", "capacity_mw": 43.7},
+    {"duid": "CPSA", "unit_id": "105402", "technology": "Gas Turbine", "technology_detail": "CCGT",
+     "commitment_status": "In Service", "capacity_mw": 43.7},
+    {"duid": "CPSA", "unit_id": "105403", "technology": "Gas Turbine", "technology_detail": "Steam Turbine",
+     "commitment_status": "In Service", "capacity_mw": 57.0},
+]
+
+
+def test_a_combined_cycle_listed_as_gas_and_steam_turbines_is_combined_cycle_gas():
+    from src.geninfo import attach_geninfo_doc
+
+    cpsa = _doc("CPSA", region="SA1", fuel="Fossil", cf=0.12, cap=180.0)
+    attach_geninfo_doc(cpsa, pd.DataFrame(CPSA_ROWS))
+    assert peer_group(cpsa) == "combined-cycle gas"
+    ccgt = _fleet(8, region="SA1", fuel="Fossil", start=0.10, tech="Gas Turbine", detail="CCGT", prefix="CC")
+    p = build_peers(ccgt + [cpsa])
+    assert (p["units"]["CPSA"]["group"], p["units"]["CPSA"]["n"]) == ("combined-cycle gas", 8)
+    # Any other mix is still no one kind of plant.
+    mixed = _doc("X", fuel="Fossil", gen_info={"units": _gen_info("Gas Turbine", "OCGT")["units"]
+                                                + _gen_info("Gas Turbine", "Steam Turbine")["units"]})
+    assert peer_group(mixed) is None
+
+
+def test_a_group_too_small_to_rank_anyone_is_named():
+    # Gas steam turbine as published: 5 units NEM-wide, so each has 4 others and none is ranked.
+    steam = _fleet(5, region="SA1", fuel="Fossil", start=0.05, tech="Gas Turbine", detail="Steam Turbine", prefix="ST")
+    ccgt = _fleet(6, region="SA1", fuel="Fossil", start=0.30, tech="Gas Turbine", detail="CCGT", prefix="CC")
+    p = build_peers(steam + ccgt)
+    assert not any(k.startswith("ST") for k in p["units"]) and p["left_out"] == {"too_few_peers": 5}
+    assert p["groups_unranked"] == {"gas steam turbine": 5}
+    assert "Gas steam turbine counts 5 units NEM-wide, fewer than 5 others each, so none is ranked." in p["basis"]
+    assert p["rule_version"] == RULE_VERSION
+
+
+def test_published_file_is_compared_only_with_the_same_rules():
+    # A rule change cannot rebuild the published file before the lane runs it.
+    assert published_check({"rule_version": RULE_VERSION}, {"peers_rule_version": RULE_VERSION}) == "compare"
+    assert published_check({"rule_version": RULE_VERSION}, {}) == "compare"
+    assert published_check({}, {"peers_rule_version": 1}) == "earlier_rules"        # file before the stamp
+    assert published_check({"rule_version": RULE_VERSION - 1}, None) == "earlier_rules"
+    # After a run of these rules the file must be theirs.
+    assert published_check({"rule_version": RULE_VERSION - 1}, {"peers_rule_version": RULE_VERSION}) == "stale"
+
+
+def test_station_files_record_each_member_s_first_output_and_status(tmp_path):
+    from src.generate_json import generate_all
+
+    duids = ["TALWA1", "TALWB1"]                                   # Tallawarra A, and B added later
+    generators = pd.DataFrame({
+        "DUID": duids, "STATION_NAME": ["Tallawarra"] * 2, "REGION": ["NSW1"] * 2,
+        "FUEL_CATEGORY": ["Fossil"] * 2, "CAPACITY_MW": [440.0, 320.0],
+        "TECHNOLOGY": ["CCGT", "OCGT"], "CONNECTION_POINT": ["CP1", "CP2"],
+    })
+    rows = [(d, m, 0.0 if d == "TALWB1" and m < "2025-07" else 1000.0, 0.1) for d in duids for m in MONTHS]
+    monthly = pd.DataFrame(rows, columns=["duid", "month", "generation_mwh", "capacity_factor"])
+    monthly["revenue_aud"] = monthly["generation_mwh"] * 50.0
+    out = tmp_path / "generators"
+    gi = _gen_info_rows(duids, tech="Gas Turbine")
+    gi.loc[gi["duid"] == "TALWB1", "commitment_status"] = "In Commissioning"
+    generate_all(generators, monthly_aggregates=monthly, output_dir=str(out), gen_info=gi)
+    station = json.loads((out / "station_Tallawarra.json").read_text())
+    assert station["members"] == [
+        {"duid": "TALWA1", "first_output_month": "2025-01", "gen_info_statuses": ["In Service"]},
+        {"duid": "TALWB1", "first_output_month": "2025-07", "gen_info_statuses": ["In Commissioning"]},
+    ]
+    generate_all(generators, monthly_aggregates=monthly, output_dir=str(out))        # a run without Gen Info
+    station = json.loads((out / "station_Tallawarra.json").read_text())
+    assert [m["gen_info_statuses"] for m in station["members"]] == [None, None]
+
+
 # ---- the page ---------------------------------------------------------------------------------
 
-FUNCS = ["fmtMonthLong", "peerFor", "ordinal", "peerGroupName", "peerRankText", "genInfoCommissioning", "monthShift",
-         "yoyContext", "signed", "kpiContextHTML"]
+FUNCS = ["fmtMonthLong", "peerFor", "ordinal", "peerGroupName", "unrankedGroupsNote", "peerRankText",
+         "genInfoCommissioning", "stationMemberRamping", "monthShift", "yoyContext", "signed", "kpiContextHTML"]
 PRELUDE = ("const esc = v => String(v == null ? '' : v); const KPI_WINDOW = 12; "
            "const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];")
 PEERS = {"window": {"start": "2026-01", "end": "2026-12", "months": 12}, "mlf_fy": "FY26-27", "min_peers": 5,
@@ -402,8 +500,12 @@ def test_revenue_change_uses_one_basis_for_both_years():
     assert y["revenue"] == 0                                       # MLF-only both years, not +100%
 
 
+SETTLED_MEMBERS = [{"duid": "A1", "first_output_month": "2020-01", "gen_info_statuses": ["In Service"]},
+                   {"duid": "A2", "first_output_month": "2024-01", "gen_info_statuses": []}]
+
+
 def test_stations_compare_only_with_the_same_members_and_portfolios_not_at_all():
-    st = _page_doc("station_X", type="station")
+    st = _page_doc("station_X", type="station", members=SETTLED_MEMBERS)
     st["monthly"]["capacity_basis_mw"] = [100.0] * 36
     assert run(FUNCS, f"yoyContext({json.dumps(st)})", PRELUDE)["generation"] > 0
     st["monthly"]["capacity_basis_mw"][14] = 60.0                  # a member not yet reporting
@@ -411,6 +513,56 @@ def test_stations_compare_only_with_the_same_members_and_portfolios_not_at_all()
     pf = _page_doc("x", type="portfolio")
     assert run(FUNCS, f"yoyContext({json.dumps(pf)})", PRELUDE) is None
     assert _ctx(pf)["foot"] == ""                                  # no rank for a portfolio either
+
+
+@pytest.mark.parametrize("member, why", [
+    ({"first_output_month": "2024-07", "gen_info_statuses": ["In Service"]}, "a member's first year overlaps"),
+    ({"first_output_month": "2020-01", "gen_info_statuses": ["In Commissioning"]}, "Gen Info: commissioning"),
+    ({"first_output_month": "2020-01", "gen_info_statuses": None}, "status unknown (run without Gen Info)"),
+    ({"first_output_month": "2020-01"}, "status missing"),
+])
+def test_no_station_change_while_a_member_is_ramping_or_unknown(member, why):
+    # Tallawarra B, a battery added to a wind or solar farm: the station's summed output and constant
+    # capacity basis hide the new member, so its own record decides.
+    st = _page_doc("station_X", type="station", members=SETTLED_MEMBERS + [dict(member, duid="NEW1")])
+    st["monthly"]["capacity_basis_mw"] = [100.0] * 36
+    assert run(FUNCS, f"yoyContext({json.dumps(st)})", PRELUDE) is None, why
+
+
+def test_a_member_with_no_output_on_record_does_not_stop_the_change():
+    # It added nothing to either year (Kareeya 5, Eildon 3 as published); once it starts, its first
+    # output month is recent and stops the comparison then.
+    st = _page_doc("station_X", type="station", members=SETTLED_MEMBERS + [
+        {"duid": "IDLE1", "first_output_month": None, "gen_info_statuses": ["In Service"]}])
+    st["monthly"]["capacity_basis_mw"] = [100.0] * 36
+    assert run(FUNCS, f"yoyContext({json.dumps(st)})", PRELUDE)["generation"] > 0
+
+
+def test_no_station_change_without_the_members_record():
+    # A station file built before members were published cannot show its members are settled.
+    st = _page_doc("station_X", type="station")
+    st["monthly"]["capacity_basis_mw"] = [100.0] * 36
+    assert run(FUNCS, f"yoyContext({json.dumps(st)})", PRELUDE) is None
+
+
+def test_the_no_rank_reason_names_groups_too_small_to_rank():
+    peers = dict(PEERS, groups_unranked={"gas steam turbine": 5, "pumped hydro": 3})
+    foot = _ctx(_page_doc("NPS", fuel="Fossil"), peers)["foot"]
+    assert foot.startswith(" No peer percentile for this unit")
+    assert ("at least 5 other units of it; gas steam turbine (5 units NEM-wide) and pumped hydro "
+            "(3 units NEM-wide) have too few to rank any unit.") in foot
+    assert _ctx(_page_doc("NPS", fuel="Fossil"))["foot"].endswith("other units of it.")
+
+
+def test_the_no_rank_reason_appears_when_the_file_arrives():
+    # The file can arrive after an unranked unit is drawn: the KPI row is redrawn then too.
+    stub = ("let peersData = " + json.dumps(PEERS) + "; const drawn = []; "
+            "const renderKPIs = d => drawn.push(d.duid || d.type); "
+            "const peerFor = (d, p) => (p.units[d.duid] || null); const peerMedianLine = () => null; "
+            "const document = {getElementById: () => null};")
+    expr = ("(addPeerContext({duid: 'NPS'}), addPeerContext({duid: 'U1'}), "
+            "addPeerContext({type: 'station', station_name: 'X'}), drawn)")
+    assert run(["addPeerContext"], expr, stub) == ["NPS", "U1"]
 
 
 def test_capacity_factor_line_is_the_peer_median_not_25_percent():

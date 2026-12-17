@@ -28,6 +28,7 @@ from .download_scada import fetch_dispatchload_month, fetch_scada_month, heal_di
 from .fetch_mlf import fetch_mlf_data
 from .audit_cf import audit_capacity_factors, log_audit_results
 from .generate_json import generate_all
+from .peers import RULE_VERSION as PEERS_RULE_VERSION
 from .lineage import merge_lineage_daily, merge_lineage_monthly, with_predecessor_units
 from .processed_cache import publish_processed_cache, restore_processed_cache
 from .market_factors import (
@@ -1626,6 +1627,9 @@ def main():
             # The page asks for peers.json only when this run wrote (or kept identical) its ranks;
             # a file an earlier run left behind is not this run's.
             "peers_file": bool(output_report.get("peers_file")),
+            # The peer rules this run applied: once a run of the current rules has happened, the
+            # published peers.json must be theirs (src/peers.py published_check).
+            "peers_rule_version": PEERS_RULE_VERSION,
         },
         started_utc=_run_started_utc,
     )

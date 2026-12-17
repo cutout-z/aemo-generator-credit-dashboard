@@ -17,7 +17,7 @@ from src import config as _config
 from src.fetch_mlf import MLF_HISTORY_COLUMNS, fetch_mlf_data, validate_mlf_history
 from src.freshness import check_monthly_freshness, check_daily_freshness
 from src.lineage import merge_lineage_monthly
-from src.peers import MIN_PEERS, RAMP_MONTHS, build_peers, peer_group
+from src.peers import MIN_PEERS, RAMP_MONTHS, RULE_VERSION, build_peers, peer_group, published_check
 from src.peers import _month_shift as _peers_month_shift
 from src.peers import _window as _peers_window
 
@@ -859,6 +859,16 @@ class TestPeers:
             pytest.skip("run_status.json does not point the page at peers.json (not published yet)")
         assert path.exists(), "run_status.json says peers_file but docs/data/peers.json is missing"
         published = json.loads(path.read_text())
+        # A rule change cannot rebuild the published file before the lane runs it, so equality is
+        # required only of a file built by these rules; once a run of these rules has happened
+        # (the lane runs this suite after its own run), the file must be theirs.
+        verdict = published_check(published, manifest.get("outputs"))
+        assert verdict != "stale", (
+            f"the last run applied peer rules v{RULE_VERSION} but peers.json is "
+            f"v{published.get('rule_version', 1)}: the run did not write the file the page reads")
+        if verdict == "earlier_rules":
+            pytest.skip(f"peers.json was built by peer rules v{published.get('rule_version', 1)}, this code is "
+                        f"v{RULE_VERSION}; the next lane run rebuilds it")
         assert published["window"] == rebuilt["window"]
         assert published["units"] == rebuilt["units"]
 

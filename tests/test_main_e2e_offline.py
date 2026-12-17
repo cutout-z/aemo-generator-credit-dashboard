@@ -238,6 +238,8 @@ def test_market_and_manifest_outputs(pipeline_run):
     # Two units rank nobody, so no peers file, and the manifest must not send the page looking for one.
     assert not (docs_dir / "peers.json").exists()
     assert manifest["outputs"]["peers_file"] is False
+    from src.peers import RULE_VERSION
+    assert manifest["outputs"]["peers_rule_version"] == RULE_VERSION
     expected = FIXED_NOW - pd.Timedelta(days=20)
     assert _month() == (expected.year, expected.month)
 
@@ -261,13 +263,21 @@ def test_a_run_with_rankable_units_publishes_peers_and_says_so(pipeline_run, mon
     end = pd.Period(label, "M")
     history = [m.assign(month=str(end - k)) for k in range(1, 25)]
     pd.concat([*reversed(history), m], ignore_index=True).to_feather(path)
+    # Peers need Gen Info (src/peers.py writes nothing without it): the skipped lane's last snapshot.
+    snap = data_dir / "geninfo" / "geninfo_snapshot.feather"
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"duid": d, "unit_id": f"9{i}", "technology": "Solar PV", "technology_detail": None,
+                   "commitment_status": "In Service", "capacity_mw": cap, "edition": "test"}
+                  for i, (d, (_, _, cap)) in enumerate(SOLAR_FLEET.items())]).to_feather(snap)
     monkeypatch.setattr("sys.argv", ["src.main", *SKIP_FLAGS, "--skip-scada"])
     pipeline.main()
 
     manifest = json.loads((docs_dir / "run_status.json").read_text())
     assert manifest["outputs"]["peers_file"] is True
+    from src.peers import RULE_VERSION
+    assert manifest["outputs"]["peers_rule_version"] == RULE_VERSION   # the rules this run applied
     p = json.loads((docs_dir / "peers.json").read_text())
-    assert p["window"]["end"] == label and p["units_counted"] == 6
+    assert p["window"]["end"] == label and p["units_counted"] == 6 and p["rule_version"] == RULE_VERSION
     assert set(p["units"]) == set(SOLAR_FLEET)
     assert {(u["group"], u["scope"], u["n"]) for u in p["units"].values()} == {("solar", "NSW1", 5)}
     assert "generation" not in p["units"]["SOLAR0"]["pct"]
