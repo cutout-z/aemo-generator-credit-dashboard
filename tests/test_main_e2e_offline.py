@@ -124,7 +124,10 @@ def _generators() -> pd.DataFrame:
 
 
 @pytest.fixture
-def pipeline_run(tmp_path, monkeypatch):
+def pipeline_run(tmp_path, monkeypatch, request):
+    # Indirect parametrization swaps the unit list (every helper reads DUIDS when it runs).
+    if getattr(request, "param", None):
+        monkeypatch.setitem(globals(), "DUIDS", request.param)
     data_dir, docs_dir = tmp_path / "data", tmp_path / "docs" / "data"
     # Re-root EVERY repo-relative path constant (DATA_DIR, DOCS_DATA_DIR,
     # GENERATORS_JSON_DIR, INDEX_JSON, caches...) into tmp_path, so the run can
@@ -152,8 +155,8 @@ def pipeline_run(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "fetch_generators", lambda *a, **k: _generators())
     fy = year if month >= 7 else year - 1
     mlf = pd.DataFrame({
-        "DUID": list(DUIDS), "fy_label": [f"FY{fy % 100}-{(fy + 1) % 100}"] * 2,
-        "fy_start_year": [fy] * 2, "mlf": [0.98, 1.01],
+        "DUID": list(DUIDS), "fy_label": [f"FY{fy % 100}-{(fy + 1) % 100}"] * len(DUIDS),
+        "fy_start_year": [fy] * len(DUIDS), "mlf": [round(0.98 + 0.03 * i, 2) for i in range(len(DUIDS))],
     })
     monkeypatch.setattr(
         pipeline, "fetch_mlf_data",
@@ -232,5 +235,52 @@ def test_market_and_manifest_outputs(pipeline_run):
     assert validate_manifest(manifest) == []
     assert manifest["outputs"]["generator_files"] == len(DUIDS)
     assert manifest["outputs"]["data_through_month"] == label   # the page's "Data to <month>"
+    # Two units rank nobody, so no peers file, and the manifest must not send the page looking for one.
+    assert not (docs_dir / "peers.json").exists()
+    assert manifest["outputs"]["peers_file"] is False
+    from src.peers import RULE_VERSION
+    assert manifest["outputs"]["peers_rule_version"] == RULE_VERSION
     expected = FIXED_NOW - pd.Timedelta(days=20)
     assert _month() == (expected.year, expected.month)
+
+
+# Six solar units of one region: enough for a rank (5 others) under the real thresholds.
+SOLAR_FLEET = {f"SOLAR{i}": ("NSW1", "Solar", 100.0 + 20 * i) for i in range(6)}
+
+
+@pytest.mark.parametrize("pipeline_run", [SOLAR_FLEET], indirect=True)
+def test_a_run_with_rankable_units_publishes_peers_and_says_so(pipeline_run, monkeypatch):
+    """Six units with two years of output before the window are ranked by the real thresholds, and
+    the run's manifest points the page at peers.json (credit-20261217-50 review, M3)."""
+    data_dir, docs_dir, label = pipeline_run
+    # One processed month is no 12-month window: no file, and the manifest says so.
+    assert not (docs_dir / "peers.json").exists()
+    assert json.loads((docs_dir / "run_status.json").read_text())["outputs"]["peers_file"] is False
+
+    # Give every unit 24 earlier months like the processed one, then publish again from the cache.
+    path = data_dir / "monthly_aggregates.feather"
+    m = pd.read_feather(path)
+    end = pd.Period(label, "M")
+    history = [m.assign(month=str(end - k)) for k in range(1, 25)]
+    pd.concat([*reversed(history), m], ignore_index=True).to_feather(path)
+    # Peers need Gen Info (src/peers.py writes nothing without it): the skipped lane's last snapshot.
+    snap = data_dir / "geninfo" / "geninfo_snapshot.feather"
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"duid": d, "unit_id": f"9{i}", "technology": "Solar PV", "technology_detail": None,
+                   "commitment_status": "In Service", "capacity_mw": cap, "edition": "test"}
+                  for i, (d, (_, _, cap)) in enumerate(SOLAR_FLEET.items())]).to_feather(snap)
+    monkeypatch.setattr("sys.argv", ["src.main", *SKIP_FLAGS, "--skip-scada"])
+    pipeline.main()
+
+    manifest = json.loads((docs_dir / "run_status.json").read_text())
+    assert manifest["outputs"]["peers_file"] is True
+    from src.peers import RULE_VERSION
+    assert manifest["outputs"]["peers_rule_version"] == RULE_VERSION   # the rules this run applied
+    p = json.loads((docs_dir / "peers.json").read_text())
+    assert p["window"]["end"] == label and p["units_counted"] == 6 and p["rule_version"] == RULE_VERSION
+    assert set(p["units"]) == set(SOLAR_FLEET)
+    assert {(u["group"], u["scope"], u["n"]) for u in p["units"].values()} == {("solar", "NSW1", 5)}
+    assert "generation" not in p["units"]["SOLAR0"]["pct"]
+    # The same output from a bigger unit is a lower capacity factor: SOLAR0 is the highest.
+    assert p["units"]["SOLAR0"]["pct"]["capacity_factor"] == 100
+    assert p["units"]["SOLAR5"]["pct"]["capacity_factor"] == 0

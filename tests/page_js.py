@@ -53,12 +53,12 @@ def function_source(name: str, html: str | None = None) -> str:
 
 
 def run(functions: list[str], expression: str, prelude: str = ""):
-    """Evaluate ``expression`` after defining ``functions``; return its JSON value."""
+    """Evaluate ``expression`` after defining ``functions``; return its JSON value (a promise is awaited)."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
     src = "\n".join(function_source(f) for f in functions)
-    script = f"{prelude}\n{src}\nprocess.stdout.write(JSON.stringify({expression}));"
+    script = f"{prelude}\n{src}\nPromise.resolve({expression}).then(v => process.stdout.write(JSON.stringify(v)));"
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
     if out.returncode != 0:
         raise AssertionError(out.stderr)
