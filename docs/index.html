@@ -2293,7 +2293,7 @@ function kpiContextHTML(data, peers) {
     out.foot = ' Percentiles rank this unit among ' +
         (p.scope === 'NEM' ? 'the NEM’s ' : p.scope + ' ') + peerGroupName(p) + ' units' +
         (p.scope === 'NEM' ? ' (its region has fewer than ' + (peers.min_peers || 5) + ' others)' : '') +
-        ' with all 12 months of ' + win + ' published and a year of output before them; revenue is ranked per registered MW, MLF on ' +
+        ' with all 12 months of ' + win + ' published and a year of output before them; revenue is ranked per registered MW (corrected MW for units this dashboard corrects), MLF on ' +
         (peers.mlf_fy || 'the latest') + ' finals. Generation is not ranked: it mostly measures unit size.';
     return out;
 }

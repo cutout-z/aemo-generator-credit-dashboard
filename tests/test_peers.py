@@ -25,7 +25,7 @@ import json
 import pandas as pd
 import pytest
 
-from src.peers import MIN_PEERS, RAMP_MONTHS, RULE_VERSION, build_peers, peer_group, published_check, write_peers
+from src.peers import MIN_PEERS, RAMP_MONTHS, RULE_VERSION, build_peers, capacity_ratio, peer_group, published_check, write_peers
 from tests.page_js import PAGE, run
 
 MONTHS = [f"2025-{m:02d}" for m in range(1, 13)] + [f"2026-{m:02d}" for m in range(1, 13)]
@@ -441,13 +441,26 @@ def test_per_mw_and_cf_ranks_carry_the_capacity_caveat():
 
 def test_a_corrected_units_caveat_does_not_call_the_correction_registered():
     """HUMEV: the List and Gen Info both say 29 MW; 58 MW is the dashboard's correction."""
-    doc = _page_doc("BIG", fuel="Battery")
+    doc = _page_doc("BIG", fuel="Hydro")
     doc["capacity_mw"] = 58
     doc["capacity_override"] = {"source": "CAPACITY_OVERRIDES", "registration_list_mw": 29.0}
-    c = _ctx(doc)
+    doc["gen_info"] = {"units": [{"capacity_mw": 29.0}]}
+    peers = json.loads(json.dumps(PEERS))
+    peers["units"]["BIG"].update(fuel="Hydro", group="dam hydro", capacity_ratio=capacity_ratio(doc))
+    c = _ctx(doc, peers)
     for kpi in ("kpiRev", "kpiCF"):
-        assert "Ranked on the corrected 58 MW, 2.82× Gen Info capacity" in c[kpi]
-        assert "Registered 2.82×" not in c[kpi]
+        assert "Ranked on the corrected 58 MW, 2.00× Gen Info capacity" in c[kpi]
+        assert "Registered 2.00×" not in c[kpi]
+    assert "per registered MW (corrected MW for units this dashboard corrects)" in c["foot"]
+
+
+def test_the_foot_names_the_correction_where_no_caveat_shows():
+    """LOYYB1: 580 MW corrected against 600 MW Gen Info has no caveat, and its peers rank against it."""
+    doc = _page_doc("LYA2", fuel="Fossil")
+    doc["capacity_override"] = {"source": "CAPACITY_OVERRIDES", "registration_list_mw": 500.0}
+    c = _ctx(doc)
+    assert "data-peer-caveat" not in c["kpiRev"]
+    assert "per registered MW (corrected MW for units this dashboard corrects)" in c["foot"]
 
 
 def test_change_on_the_same_months_last_year():
