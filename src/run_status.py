@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,6 +55,12 @@ STATUS_DEGRADED = "degraded"
 STATUS_ERROR = "error"
 STATUS_SKIPPED = "skipped"
 ALL_STATUSES = (STATUS_OK, STATUS_DEGRADED, STATUS_ERROR, STATUS_SKIPPED)
+# run.result only: the run failed at some stage after the pipeline wrote this
+# manifest (deploy/run-update.sh, mark_run_failed). A failed run is never
+# published: this value lives only in the copy the lane keeps in
+# .git/run-update/failed-run.
+RUN_RESULT_FAILED = "failed"
+RUN_RESULTS = ALL_STATUSES + (RUN_RESULT_FAILED,)
 
 # Published block key -> the source lane/cache that feeds it.
 FACTOR_LANES = {
@@ -327,7 +334,7 @@ def validate_manifest(manifest: dict) -> list[str]:
         for key in ("started_utc", "finished_utc", "result"):
             if key not in run:
                 problems.append(f"run.{key} missing")
-        if run.get("result") not in ALL_STATUSES:
+        if run.get("result") not in RUN_RESULTS:
             problems.append(f"run.result {run.get('result')!r} invalid")
     sources = manifest.get("sources")
     if not isinstance(sources, dict):
@@ -410,3 +417,79 @@ def manifest_alerts(manifest_path: str | Path) -> list[str]:
         base = f"AEMO ALERT: source {name} {status}"
         alerts.append(f"{base} — {detail}" if detail else base)
     return alerts
+
+
+def mark_run_failed(docs_data_dir: str | Path, reason: str) -> Path:
+    """Mark a failed run's manifest failed, with the reason first in run.problems.
+
+    deploy/run-update.sh calls this on a copy kept outside docs/data
+    (.git/run-update/failed-run) when a run that wrote run_status.json then
+    fails at any stage; docs/data itself goes back to the last commit, so the
+    published copy keeps the last run that passed.
+    """
+    path = Path(docs_data_dir) / RUN_STATUS_FILENAME
+    manifest = load_run_manifest(path)
+    if manifest is None:
+        raise ValueError(f"no valid run-status manifest at {path} to mark failed")
+    run = manifest["run"]
+    run["result"] = RUN_RESULT_FAILED
+    run["problems"] = [f"gate: failed — {reason}; not published"] + list(run.get("problems") or [])
+    return write_run_manifest(manifest, docs_data_dir)
+
+
+def publish_refusal(docs_data_dir: str | Path, since_utc: str | None = None) -> str | None:
+    """Why docs_data_dir must not be published, or None when it may be.
+
+    A manifest that is missing, unreadable or invalid is refused like one
+    marked failed: the page dates the data from it, so a publish without a
+    valid manifest would leave the page dating new data from an old run. With
+    ``since_utc`` (when this run's pipeline started), a manifest that finished
+    before it is refused too: it is the committed one, not this run's.
+    """
+    path = Path(docs_data_dir) / RUN_STATUS_FILENAME
+    manifest = load_run_manifest(path)
+    if manifest is None:
+        return f"{path} is missing, unreadable or invalid"
+    if manifest["run"].get("result") == RUN_RESULT_FAILED:
+        return f"{path} says the run failed"
+    if since_utc is not None:
+        finished = _parse_utc(manifest["run"].get("finished_utc"))
+        since = _parse_utc(since_utc)
+        if since is None:
+            return f"run start {since_utc!r} is not a UTC time"
+        if finished is None or finished < since:
+            return (
+                f"{path} is not from this run (finished "
+                f"{manifest['run'].get('finished_utc')}, this run started {since_utc})"
+            )
+    return None
+
+
+def _parse_utc(value: object) -> datetime | None:
+    try:
+        parsed = datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=_UTC)
+
+
+def _cli(argv: list[str]) -> int:
+    """`python -m src.run_status mark-failed <docs/data> <reason>` or
+    `python -m src.run_status check-publishable <docs/data> [<run started, UTC>]`
+    (exit 1 unless publishable)."""
+    if len(argv) == 3 and argv[0] == "mark-failed":
+        mark_run_failed(argv[1], argv[2])
+        return 0
+    if len(argv) in (2, 3) and argv[0] == "check-publishable":
+        refusal = publish_refusal(argv[1], argv[2] if len(argv) == 3 else None)
+        if refusal:
+            print(f"REFUSING TO PUBLISH: {refusal}", file=sys.stderr)
+            return 1
+        return 0
+    print(_cli.__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    raise SystemExit(_cli(sys.argv[1:]))

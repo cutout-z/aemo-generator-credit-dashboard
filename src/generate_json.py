@@ -167,7 +167,7 @@ def _capacity_override(row) -> dict | None:
     """Marker for a unit whose capacity is this project's correction, not the List's.
 
     CAPACITY_OVERRIDES (src/config.py) replaces a stale or unit-level registration
-    (HUMENSW 29 -> 58 MW, LOYYB1/2 500 -> 580 MW). The page must not call that
+    (HUMENSW and HUMEV 29 -> 58 MW, LOYYB1/2 500 -> 580 MW). The page must not call that
     figure the Registration List's, nor compare it with Gen Info as if it were:
     the override is the gap. Carries the List's own figure when the metadata
     cache has it (REGISTRATION_CAPACITY_MW, from src/download_metadata.py).

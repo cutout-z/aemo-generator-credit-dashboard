@@ -204,7 +204,11 @@
     <div class="search-container relative flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3 md:px-6 min-[1280px]:gap-x-3 min-[1440px]:gap-x-5 min-[1280px]:h-14 min-[1280px]:flex-nowrap min-[1280px]:py-0">
         <div class="flex shrink-0 items-center gap-2.5">
             <span class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-[11px] font-bold text-bg" aria-hidden="true">GC</span>
-            <h1 class="text-[13px] font-semibold leading-tight text-ink">AEMO Generator Credit<span class="block text-[12px] font-normal text-faint">Dashboard</span></h1>
+            <div class="min-w-0">
+                <h1 class="text-[13px] font-semibold leading-tight text-ink">AEMO Generator Credit<span class="sr-only"> Dashboard</span></h1>
+                <!-- Data month and run date from data/run_status.json (renderDataStatus). -->
+                <div class="num whitespace-nowrap text-[12px] leading-tight text-faint" id="dataStatus">Dashboard</div>
+            </div>
         </div>
         <button type="button" id="themeToggle" class="btn btn-ghost btn-icon ml-auto shrink-0 min-[1280px]:order-last min-[1600px]:ml-0"
                 aria-label="Switch to light theme" title="Switch to light theme">
@@ -246,6 +250,8 @@
             <span>Loading generator data…</span>
         </div>
     </div>
+    <!-- Why the data is stale, in words (renderDataStatus). -->
+    <p id="dataStaleNote" class="border-t border-line px-4 py-1.5 text-[12px] leading-4 text-warn md:px-6" hidden></p>
 </header>
 
 <main class="content mx-auto max-w-[1400px] px-4 pb-16 pt-6 md:px-8">
@@ -621,11 +627,85 @@ fetch('data/market_daily.json').then(r => r.ok ? r.json() : null).then(d => {
 }).catch(() => {});
 // Newest month of the constraint dataset, from the run manifest (S1-1 lag pill).
 let constraintsAsof = '';
-fetch('data/run_status.json').then(r => r.ok ? r.json() : null).then(m => {
+fetch('data/run_status.json').then(r => r.ok ? r.json() : null).catch(() => null).then(m => {
+    renderDataStatus(dataStatus(m, Date.now()));
     const c = m && m.sources && m.sources.constraints;
     constraintsAsof = (c && c.asof_month) || '';
     if (currentData && constraintsAsof) renderCharts(currentData);
 }).catch(() => {});
+
+// ─── Data status (app bar) ─────────────────────────────────────────────
+// The lane publishes only runs that pass its test gate, so a failed run never reaches
+// run_status.json: the page judges staleness itself from the last published run.
+// Stale when that run is older than STALE_RUN_HOURS (the daily lane, one missed run), or
+// when the month after the data's last month ended more than MONTH_DUE_DAYS ago (by then
+// AEMO's monthly archive holds it; src/main.py FINISHED_MONTH_GRACE_DAYS).
+const STALE_RUN_HOURS = 36;
+const MONTH_DUE_DAYS = 35;
+const DAY_MS = 864e5;
+function dataStatus(m, now) {
+    const run = m && m.run;
+    const finished = run ? Date.parse(run.finished_utc) : NaN;
+    if (!Number.isFinite(finished)) return null;
+    let through = (m.outputs && m.outputs.data_through_month) || '';
+    const age = m.guards && m.guards.monthly_age_days;
+    if (!through && Number.isFinite(age)) {
+        // Manifests before outputs.data_through_month: the freshness guard counts whole days
+        // from the newest month's last day, so half a day back from that lands inside the month.
+        through = new Date(finished - (age + 0.5) * DAY_MS).toISOString().slice(0, 7);
+    }
+    // The run's date in NEM time (AEST, UTC+10 all year), as the lane's commits are labelled.
+    const nem = new Date(finished + 10 * 36e5);
+    const updated = nem.getUTCDate() + ' ' + MONTH_ABBR[nem.getUTCMonth()] + ' ' + nem.getUTCFullYear();
+    const reasons = [];
+    const runDays = Math.floor((now - finished) / DAY_MS);
+    if (now - finished > STALE_RUN_HOURS * 36e5) {
+        reasons.push('the last update ran ' + runDays + ' day' + (runDays === 1 ? '' : 's') + ' ago (the update runs daily)');
+    }
+    if (through) {
+        const [y, mo] = through.split('-').map(Number);
+        const nextEnd = Date.UTC(y, mo + 1, 0);   // last day of the month after `through`
+        if (Math.floor((now - nextEnd) / DAY_MS) > MONTH_DUE_DAYS) {   // as src/main.py _month_overdue
+            const next = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7);
+            reasons.push(fmtMonthLong(next) + ' is expected from AEMO by now but not here yet');
+        }
+    }
+    return { through, updated, stale: reasons.length > 0, reasons };
+}
+
+// What the app bar shows for a dataStatus() result: two short lines under the title (one long
+// line pushes the app bar's last controls off screen at 1280-1600px), and, when stale, the
+// reasons in words under the app bar, readable without hovering.
+function dataStatusView(s) {
+    if (!s) {
+        return { html: 'Update status unavailable', stale: false, note: '',
+                 title: 'The run record (data/run_status.json) did not load, so the data month and update date are unknown.' };
+    }
+    const month = s.through ? 'data to ' + fmtMonthLong(s.through) : '';
+    const first = s.stale
+        ? '<span class="badge-dot"></span>Stale' + (month ? ': ' + month : '')
+        : month.charAt(0).toUpperCase() + month.slice(1);
+    const note = s.stale ? 'Stale data: ' + s.reasons.join('; ') + '.' : '';
+    return {
+        html: (first ? '<span class="flex items-center gap-1.5">' + first + '</span>' : '')
+            + '<span class="block">Updated ' + s.updated + '</span>',
+        stale: s.stale,
+        note,
+        title: note || 'Monthly figures run to the newest month AEMO has published; the update runs daily.',
+    };
+}
+
+function renderDataStatus(s) {
+    const el = document.getElementById('dataStatus');
+    const v = dataStatusView(s);
+    el.classList.toggle('text-warn', v.stale);
+    el.classList.toggle('text-faint', !v.stale);
+    el.innerHTML = v.html;
+    el.title = v.title;
+    const note = document.getElementById('dataStaleNote');
+    note.textContent = v.note;
+    note.hidden = !v.note;
+}
 
 // ─── Chart conventions (BRIEF step 4) ──────────────────────────────────
 // Every chart goes through ChartTokens.layout() (docs/assets/js/chart-tokens.js): token colours
@@ -1388,6 +1468,17 @@ async function selectGenerator(duid) {
 // renders it unchanged. Nothing about a portfolio is published: membership lives in this browser
 // (localStorage, with its name) and in links the viewer chooses to copy, which carry DUIDs only.
 const PORTFOLIO_STORE = 'gcd:portfolios';
+// DUIDs that share one station's capacity. Hume runs its two 29 MW units under either regional
+// DUID, so both carry the 58 MW station total (src/config.py CAPACITY_OVERRIDES). A portfolio
+// that holds both counts that capacity twice, and the coverage line says so.
+const SHARED_CAPACITY = [{ station: 'Hume', mw: 58, duids: ['HUMENSW', 'HUMEV'] }];
+function sharedCapacityNotes(entries) {
+    const mw = new Map(entries.map(e => [e.duid, Number(e.capacity_mw) || 0]));
+    return SHARED_CAPACITY.filter(g => g.duids.every(d => mw.has(d))).map(g =>
+        g.duids.join(' and ') + ' are one ' + g.mw + ' MW station (' + g.station + '), counted here as '
+        + Math.round(g.duids.reduce((s, d) => s + mw.get(d), 0) * 10) / 10
+        + ' MW: the portfolio\'s capacity reads high and its capacity factor low');
+}
 const PORTFOLIO_MAX = 100;
 let portfolioDraft = [];        // DUIDs in the builder
 let portfolioState = null;      // the portfolio on screen: { requested, name, members, missing }
@@ -1689,6 +1780,7 @@ function renderPortfolio() {
     if (st.missing.length) parts.push('not loaded: ' + st.missing.map(m => `${m.duid} (${m.reason})`).join(', '));
     const batteries = doc.assets.filter(a => !a.in_cf).length;
     if (batteries) parts.push(`capacity factor leaves out ${plural(batteries, 'battery', 'batteries')} (discharge only)`);
+    parts.push(...sharedCapacityNotes(st.members.map(x => x.entry)));
     document.getElementById('portfolioCoverage').textContent = parts.join(' · ');
     // The switch shows only when it changes something: a unit whose full commercial use month
     // comes after its first published month.
@@ -1936,7 +2028,7 @@ function constraintLagMonth(asof, data) {
 // (LIMBESS1 registered 141 MW, Gen Info 50 MW). Show both and flag a gap of 20%
 // or more, with what CF would read on the other basis (credit-20261217-4).
 // A few units carry this project's correction instead (src/config.py
-// CAPACITY_OVERRIDES: HUMENSW 29 -> 58 MW, LOYYB1/2 500 -> 580 MW): the file marks
+// CAPACITY_OVERRIDES: HUMENSW and HUMEV 29 -> 58 MW, LOYYB1/2 500 -> 580 MW): the file marks
 // them (capacity_override), the line says corrected, and Gen Info is compared with
 // the List's own figure, since the correction itself is the gap.
 function capacityCrossCheck(gen) {

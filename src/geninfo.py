@@ -983,6 +983,14 @@ def build_gen_info_payload(
     }
 
 
+def _published_edition(artifact: Path) -> str | None:
+    """Edition of the published artifact, or None when missing or unreadable."""
+    try:
+        return json.loads(artifact.read_text()).get("edition")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def publish_gen_info_json(payload: dict, docs_data_dir: str | Path) -> Path | None:
     """Write docs/data/gen_info.json through the semantic-diff publish gate.
 
@@ -1208,6 +1216,23 @@ def _run_geninfo_lane(
         logger.info("GenInfo %s: %s — no download needed", edition, reason)
         diff = None
         artifact = Path(docs_data_dir) / ARTIFACT_FILENAME
+        # The stored snapshot can be ahead of the published artifact: a run
+        # that fetched a new edition and then failed a later stage has its
+        # docs/data put back to the last commit, while data/ keeps the new
+        # snapshot. Without this the next run sees "rev unchanged" and the
+        # artifact stays on the old edition for good.
+        published = _published_edition(artifact)
+        if published != edition:
+            baseline_df, baseline_edition = load_baseline(data_dir)
+            if baseline_edition == edition:
+                baseline_df = None
+            diff = diff_commitment_status(baseline_df, prev_df)
+            publish_gen_info_json(build_gen_info_payload(prev_df, meta, diff), docs_data_dir)
+            reason = (
+                f"{reason}; republished {ARTIFACT_FILENAME} from the stored snapshot "
+                f"(published edition: {published or 'none'})"
+            )
+            logger.warning("GenInfo %s: %s", edition, reason)
         return GenInfoResult(
             status=STATUS_OK,
             edition=edition,

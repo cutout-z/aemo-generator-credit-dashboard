@@ -11,8 +11,8 @@ import json
 
 import pandas as pd
 
-from src.download_metadata import _with_registration_capacity
-from src.generate_json import generate_all
+from src.download_metadata import _with_registration_capacity, fetch_generators
+from src.generate_json import _capacity_override, generate_all
 
 
 def _row(duid, station, cap, listed, fuel="Coal"):
@@ -52,8 +52,26 @@ def test_published_files_mark_the_correction(tmp_path):
     assert station_entry["capacity_override"]["duids"] == ["LOYYB1", "LOYYB2"]
 
 
-def test_old_cache_leaves_a_corrected_units_list_figure_unknown():
+def test_old_cache_keeps_the_list_figure_where_it_still_has_it():
     old = _frame().drop(columns=["REGISTRATION_CAPACITY_MW"])
+    # HUMEV's override came after this cache was written: it still holds the List's 29 MW.
+    old = pd.concat([old, pd.DataFrame([_row("HUMEV", "Hume (VIC)", 29.0, None, fuel="Hydro")])
+                     .drop(columns=["REGISTRATION_CAPACITY_MW"])], ignore_index=True)
     out = _with_registration_capacity(old).set_index("DUID")["REGISTRATION_CAPACITY_MW"]
     assert pd.isna(out["LOYYB1"]) and pd.isna(out["LOYYB2"])  # only the correction was cached
+    assert out["HUMEV"] == 29.0
     assert out["BW01"] == 660.0
+
+
+def test_cached_load_corrects_humev_and_keeps_its_list_figure(tmp_path):
+    old = pd.DataFrame([_row("HUMEV", "Hume (VIC)", 29.0, None, fuel="Hydro"),
+                        _row("BW01", "Bayswater", 660.0, None)]).drop(columns=["REGISTRATION_CAPACITY_MW"])
+    old.to_feather(tmp_path / "generators.feather")
+    out = fetch_generators(str(tmp_path)).set_index("DUID")
+    assert out.loc["HUMEV", "CAPACITY_MW"] == 58.0
+    assert out.loc["HUMEV", "REGISTRATION_CAPACITY_MW"] == 29.0
+    assert _capacity_override(out.reset_index().iloc[0]) == {
+        "source": "CAPACITY_OVERRIDES", "registration_list_mw": 29.0}
+    # Written back, so the next load (now at 58 MW) still knows the List's figure.
+    again = fetch_generators(str(tmp_path)).set_index("DUID")
+    assert again.loc["HUMEV", "REGISTRATION_CAPACITY_MW"] == 29.0

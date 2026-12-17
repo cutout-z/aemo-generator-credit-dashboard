@@ -57,7 +57,17 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
         cached = pd.read_feather(feather_path)
         if _cache_is_valid(cached):
             logger.info("Loading cached generator metadata")
-            return _with_registration_capacity(cached)
+            # A cache written before an override was added still holds the
+            # registered figure; the corrections apply on every load, and the
+            # cache is rewritten when they change it, so the processed-cache
+            # copy published from it carries the corrected figure too. The List's
+            # own figure is kept beside them first (REGISTRATION_CAPACITY_MW).
+            had_column = "REGISTRATION_CAPACITY_MW" in cached.columns
+            registered = cached["CAPACITY_MW"].copy()
+            cached = _apply_capacity_overrides(_with_registration_capacity(cached))
+            if not had_column or not cached["CAPACITY_MW"].equals(registered):
+                cached.to_feather(feather_path)
+            return cached
         logger.warning(
             "Cached generator metadata is invalid (rows outside the five NEM "
             "regions — GENSETID-era build). Rebuilding from Registration List."
@@ -77,15 +87,7 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
     df["REGISTRATION_CAPACITY_MW"] = df["CAPACITY_MW"]
 
     # Apply known capacity corrections (stale or unit-level registrations)
-    if config.CAPACITY_OVERRIDES:
-        for duid, corrected_mw in config.CAPACITY_OVERRIDES.items():
-            mask = df["DUID"] == duid
-            if mask.any():
-                original = df.loc[mask, "CAPACITY_MW"].values[0]
-                df.loc[mask, "CAPACITY_MW"] = corrected_mw
-                logger.info(
-                    f"Capacity override applied: {duid} {original} MW → {corrected_mw} MW"
-                )
+    df = _apply_capacity_overrides(df)
 
     logger.info(f"Total generator metadata: {len(df)} DUIDs")
 
@@ -99,16 +101,36 @@ def fetch_generators(cache_dir: str, force: bool = False) -> pd.DataFrame:
 def _with_registration_capacity(generators: pd.DataFrame) -> pd.DataFrame:
     """Give a cache written before REGISTRATION_CAPACITY_MW existed that column.
 
-    Such a cache holds only the corrected CAPACITY_MW, so a corrected unit's List
-    figure is unknown (left blank) until the next metadata refresh re-parses the
-    Registration List; every other unit's figure is the List's own.
+    Every uncorrected unit's figure is the List's own. A corrected unit's cached
+    figure is the List's too while it differs from the correction (a cache from
+    before that override, as HUMEV's 29 MW); once it equals the correction the
+    List's figure is unknown (left blank) until the next metadata refresh
+    re-parses the Registration List.
     """
     if "REGISTRATION_CAPACITY_MW" in generators.columns:
         return generators
     out = generators.copy()
-    corrected = out["DUID"].isin(list(config.CAPACITY_OVERRIDES))
-    out["REGISTRATION_CAPACITY_MW"] = out["CAPACITY_MW"].where(~corrected)
+    corrected_to = out["DUID"].map(config.CAPACITY_OVERRIDES)
+    already = corrected_to.notna() & (out["CAPACITY_MW"] == corrected_to)
+    out["REGISTRATION_CAPACITY_MW"] = out["CAPACITY_MW"].where(~already)
     return out
+
+
+def _apply_capacity_overrides(df: pd.DataFrame) -> pd.DataFrame:
+    """Set CAPACITY_MW to config.CAPACITY_OVERRIDES for the DUIDs it lists.
+
+    Idempotent, so it runs on a fresh parse and on every cached load alike.
+    """
+    for duid, corrected_mw in config.CAPACITY_OVERRIDES.items():
+        mask = df["DUID"] == duid
+        if mask.any():
+            original = df.loc[mask, "CAPACITY_MW"].values[0]
+            if original != corrected_mw:
+                df.loc[mask, "CAPACITY_MW"] = corrected_mw
+                logger.info(
+                    f"Capacity override applied: {duid} {original} MW → {corrected_mw} MW"
+                )
+    return df
 
 
 def _cache_is_valid(generators: pd.DataFrame) -> bool:

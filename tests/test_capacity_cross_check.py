@@ -10,6 +10,8 @@ page now shows both, labelled, and flags a gap of 20% or more.
 
 import json
 
+import pytest
+
 from tests.page_js import PAGE, run
 
 FUNCS = ["capacityCrossCheck", "capacityHTML"]
@@ -95,9 +97,10 @@ def _override(listed):
     return {"source": "CAPACITY_OVERRIDES", "registration_list_mw": listed}
 
 
-def test_humensw_correction_is_not_flagged_against_gen_info():
+@pytest.mark.parametrize("duid", ["HUMENSW", "HUMEV"])  # Hume's two regional DUIDs, both 58 MW
+def test_hume_correction_is_not_flagged_against_gen_info(duid):
     for listed in (29.0, None):  # the List's 29 MW, or unknown until the metadata refresh
-        html = _html({"duid": "HUMENSW", "capacity_mw": 58.0, "capacity_override": _override(listed),
+        html = _html({"duid": duid, "capacity_mw": 58.0, "capacity_override": _override(listed),
                       "gen_info": _gi(29.0)})
         assert "data-capacity-gap" not in html, listed
         assert "corrected" in html
