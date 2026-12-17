@@ -336,6 +336,7 @@ Generators that have been physically uprated but whose registration data was nev
 | DUID | Registered MW | Override MW | Reason |
 |------|--------------|-------------|--------|
 | HUMENSW | 29 | 58 | Both Hume NSW units dispatch under one DUID; registered at single-unit capacity |
+| HUMEV | 29 | 58 | Hume's output switches between its NSW and VIC DUIDs; AEMO dispatched HUMEV at 40 MW in Nov 2026 |
 | LOYYB1 | 500 | 580 | Loy Yang B Unit 1 uprated; AEMO constraint `#LOYYB1_E1` caps at 580 MW |
 | LOYYB2 | 500 | 580 | Loy Yang B Unit 2 uprated; peak SCADA consistently ~585 MW |
 | BARRON-1/2 | 21 | 33.2 | Capacity corrected; retroactive history fix applied (peak SCADA consistently above registered capacity) |

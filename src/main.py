@@ -1603,6 +1603,10 @@ def main():
         outputs={
             "generator_files": int(count),
             "processed_cache_snapshot": not args.no_processed_cache_snapshot,
+            # Newest month of the monthly figures: the page's "Data to <month>" line.
+            "data_through_month": (
+                str(all_monthly["month"].dropna().astype(str).max()) if not all_monthly.empty else None
+            ),
         },
         started_utc=_run_started_utc,
     )

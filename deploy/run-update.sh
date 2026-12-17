@@ -49,8 +49,21 @@ if [[ "${RUN_TESTS}" == "1" ]]; then
   # settled-history guard, station aggregation, processed cache, intermittent
   # quality. Previously only test_outputs.py ran; the other four existed but
   # were never executed by the daily lane.
-  "${PYTHON}" -m pytest tests/ -v
+  # A failing gate is recorded in this clone's docs/data/run_status.json
+  # (run.result "failed") and the run stops with pytest's exit code, before
+  # anything is added, committed or pushed: the published copy keeps the last
+  # run that passed, and the page dates itself from that copy.
+  tests_rc=0
+  "${PYTHON}" -m pytest tests/ -v || tests_rc=$?
+  if [[ "${tests_rc}" -ne 0 ]]; then
+    "${PYTHON}" -m src.run_status mark-failed docs/data "test gate failed (pytest exit ${tests_rc})" \
+      || echo "WARN: could not record the failure in docs/data/run_status.json" >&2
+    exit "${tests_rc}"
+  fi
 fi
+
+# A manifest marked failed (left by an earlier run's gate) is never published.
+"${PYTHON}" -m src.run_status check-publishable docs/data
 
 # Raw-cache prune runs AFTER the publish (and on no-change days, which are
 # most days), still inside the flock, and can never fail the run: a prune

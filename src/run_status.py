@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,6 +55,11 @@ STATUS_DEGRADED = "degraded"
 STATUS_ERROR = "error"
 STATUS_SKIPPED = "skipped"
 ALL_STATUSES = (STATUS_OK, STATUS_DEGRADED, STATUS_ERROR, STATUS_SKIPPED)
+# run.result only: the lane's test gate failed after the pipeline wrote this
+# manifest (deploy/run-update.sh, mark_run_failed). A failed run is never
+# published, so this value lives only in the lane clone's working tree.
+RUN_RESULT_FAILED = "failed"
+RUN_RESULTS = ALL_STATUSES + (RUN_RESULT_FAILED,)
 
 # Published block key -> the source lane/cache that feeds it.
 FACTOR_LANES = {
@@ -327,7 +333,7 @@ def validate_manifest(manifest: dict) -> list[str]:
         for key in ("started_utc", "finished_utc", "result"):
             if key not in run:
                 problems.append(f"run.{key} missing")
-        if run.get("result") not in ALL_STATUSES:
+        if run.get("result") not in RUN_RESULTS:
             problems.append(f"run.result {run.get('result')!r} invalid")
     sources = manifest.get("sources")
     if not isinstance(sources, dict):
@@ -410,3 +416,48 @@ def manifest_alerts(manifest_path: str | Path) -> list[str]:
         base = f"AEMO ALERT: source {name} {status}"
         alerts.append(f"{base} — {detail}" if detail else base)
     return alerts
+
+
+def mark_run_failed(docs_data_dir: str | Path, reason: str) -> Path:
+    """Record in this run's manifest that the lane's test gate failed.
+
+    deploy/run-update.sh calls this when pytest fails after the pipeline wrote
+    run_status.json, then exits with pytest's code before `git add`: the
+    clone's copy reads ``failed`` with the reason first in run.problems, and
+    the published copy keeps the last run that passed.
+    """
+    path = Path(docs_data_dir) / RUN_STATUS_FILENAME
+    manifest = load_run_manifest(path)
+    if manifest is None:
+        raise ValueError(f"no valid run-status manifest at {path} to mark failed")
+    run = manifest["run"]
+    run["result"] = RUN_RESULT_FAILED
+    run["problems"] = [f"gate: failed — {reason}; not published"] + list(run.get("problems") or [])
+    return write_run_manifest(manifest, docs_data_dir)
+
+
+def run_marked_failed(docs_data_dir: str | Path) -> bool:
+    """True when the manifest in docs_data_dir says the run failed its gate."""
+    manifest = load_run_manifest(Path(docs_data_dir) / RUN_STATUS_FILENAME)
+    return bool(manifest) and manifest["run"].get("result") == RUN_RESULT_FAILED
+
+
+def _cli(argv: list[str]) -> int:
+    """`python -m src.run_status mark-failed <docs/data> <reason>` or
+    `python -m src.run_status check-publishable <docs/data>` (exit 1 when failed)."""
+    if len(argv) == 3 and argv[0] == "mark-failed":
+        mark_run_failed(argv[1], argv[2])
+        return 0
+    if len(argv) == 2 and argv[0] == "check-publishable":
+        if run_marked_failed(argv[1]):
+            print(f"REFUSING TO PUBLISH: {argv[1]}/{RUN_STATUS_FILENAME} says the run failed its gate",
+                  file=sys.stderr)
+            return 1
+        return 0
+    print(_cli.__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    raise SystemExit(_cli(sys.argv[1:]))
