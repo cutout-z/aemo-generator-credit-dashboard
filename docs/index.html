@@ -600,7 +600,7 @@
                         <div class="tooltip-caveat">~20% of generators lack connection point data. Constraint mapping is approximate.</div>
                     </div>
                 </div>
-                <div id="constraintSummaryBox" class="note-box mb-3 rounded-lg border border-line-soft bg-surface-2 px-3.5 py-2.5 text-[13px] leading-5 text-muted [&_b]:font-medium [&_b]:text-ink" style="display:none;"></div>
+                <div id="constraintSummaryBox" class="note-box mb-3 rounded-lg border border-line-soft bg-surface-2 px-3.5 py-2.5 text-[13px] leading-5 text-muted" style="display:none;"></div>
                 <div id="chartConstraintsBar"></div>
                 <div id="constraintsHeatmapHead" class="mb-1 mt-6 text-[13px] font-medium text-ink" hidden>Hours bound by month</div>
                 <div id="chartConstraintsHeatmap"></div>
@@ -2335,8 +2335,8 @@ function avgRrpLabel(data) {
 // S3-03: own-unit constraint matching requires explicit member DUIDs. AEMO
 // constraint IDs are uppercase; station docs carry a `duids` member list and
 // their `duid` is null — an empty/absent DUID must never match (the empty
-// string is a substring of every ID). Shared by the constraint summary box,
-// the chart classification, and the CSV export so all three agree.
+// string is a substring of every ID). Shared by the chart classification and
+// the CSV export so both agree.
 function constraintMemberDuids(data) {
     if (Array.isArray(data && data.duids) && data.duids.length) {
         return data.duids.map(d => String(d).toUpperCase());
@@ -2992,12 +2992,11 @@ function renderCharts(data) {
         // The box above the table holds only the data-lag pill, shown when constraint data trails generation.
         const summaryBox = document.getElementById('constraintSummaryBox');
         if (summaryBox) {
-            let html = '';
             const lagMonth = constraintLagMonth(constraintsAsof, data);
-            if (lagMonth) {
-                html = '<span class="pill pill-warn mr-1.5 align-middle" data-constraints-lag><span class="badge-dot"></span>' +
-                    'Constraint data through ' + fmtMonthLong(lagMonth) + '</span>' + html;
-            }
+            const html = lagMonth
+                ? '<span class="pill pill-warn mr-1.5 align-middle" data-constraints-lag><span class="badge-dot"></span>' +
+                    'Constraint data through ' + fmtMonthLong(lagMonth) + '</span>'
+                : '';
             summaryBox.innerHTML = html;
             summaryBox.style.display = html ? 'block' : 'none';
         }

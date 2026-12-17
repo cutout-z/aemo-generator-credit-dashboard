@@ -5,8 +5,8 @@ nameplate, count "own-unit" constraints, or call the top constraint "network
 context rather than a unit-specific limit". It matched constraint IDs to units by
 substring, so a limit on several units (V_DUNDWF1_2_3_168, NSA_Q_GSTONE34_200) was
 read as one unit's, and on station pages one unit's cap was set against the whole
-station. The line is gone; the table with every limit and its description stays,
-and the box above it shows only the data-lag pill.
+station. The line is gone; the table (the top 15 constraints by hours, with their
+descriptions) stays, and the box above it shows only the data-lag pill.
 
 The rows are real: the constraint rows published for DUNDWF2, Dundonnell Wind Farm,
 GSTONE4 and Gladstone Power Station (fixtures/constraint_rows_dundonnell_gladstone.json).
