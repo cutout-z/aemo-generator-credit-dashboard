@@ -437,12 +437,14 @@ def mark_run_failed(docs_data_dir: str | Path, reason: str) -> Path:
     return write_run_manifest(manifest, docs_data_dir)
 
 
-def publish_refusal(docs_data_dir: str | Path) -> str | None:
+def publish_refusal(docs_data_dir: str | Path, since_utc: str | None = None) -> str | None:
     """Why docs_data_dir must not be published, or None when it may be.
 
     A manifest that is missing, unreadable or invalid is refused like one
     marked failed: the page dates the data from it, so a publish without a
-    valid manifest would leave the page dating new data from an old run.
+    valid manifest would leave the page dating new data from an old run. With
+    ``since_utc`` (when this run's pipeline started), a manifest that finished
+    before it is refused too: it is the committed one, not this run's.
     """
     path = Path(docs_data_dir) / RUN_STATUS_FILENAME
     manifest = load_run_manifest(path)
@@ -450,17 +452,36 @@ def publish_refusal(docs_data_dir: str | Path) -> str | None:
         return f"{path} is missing, unreadable or invalid"
     if manifest["run"].get("result") == RUN_RESULT_FAILED:
         return f"{path} says the run failed"
+    if since_utc is not None:
+        finished = _parse_utc(manifest["run"].get("finished_utc"))
+        since = _parse_utc(since_utc)
+        if since is None:
+            return f"run start {since_utc!r} is not a UTC time"
+        if finished is None or finished < since:
+            return (
+                f"{path} is not from this run (finished "
+                f"{manifest['run'].get('finished_utc')}, this run started {since_utc})"
+            )
     return None
+
+
+def _parse_utc(value: object) -> datetime | None:
+    try:
+        parsed = datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=_UTC)
 
 
 def _cli(argv: list[str]) -> int:
     """`python -m src.run_status mark-failed <docs/data> <reason>` or
-    `python -m src.run_status check-publishable <docs/data>` (exit 1 unless publishable)."""
+    `python -m src.run_status check-publishable <docs/data> [<run started, UTC>]`
+    (exit 1 unless publishable)."""
     if len(argv) == 3 and argv[0] == "mark-failed":
         mark_run_failed(argv[1], argv[2])
         return 0
-    if len(argv) == 2 and argv[0] == "check-publishable":
-        refusal = publish_refusal(argv[1])
+    if len(argv) in (2, 3) and argv[0] == "check-publishable":
+        refusal = publish_refusal(argv[1], argv[2] if len(argv) == 3 else None)
         if refusal:
             print(f"REFUSING TO PUBLISH: {refusal}", file=sys.stderr)
             return 1

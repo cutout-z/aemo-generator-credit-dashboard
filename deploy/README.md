@@ -63,13 +63,32 @@ touches it:
 
 Then `docs/data` goes back to the clone's last commit, untracked files there
 included (never ignored files, nothing outside `docs/data`), and the run exits
-with the failing command's code. The next run reads that folder as its
-baseline (the continuity guard, the last-known-good fallbacks and the
-processed-cache restore), so a rejected run must not stay there. Each run also
-does this restore before it syncs, for a clone a run left dirty before this
-record existed. The publish check refuses a `run_status.json` that is missing,
-unreadable or marked failed. A rejected push keeps its local commit, and the
-next run pushes it with its own.
+with the failing command's code. A rejected run must not stay there: the next
+run's `git add docs/data/` would publish, ungated, any rejected file it does
+not rewrite; the continuity guard and the AER cross-check read the working
+tree's copy; and the writers that skip a file whose facts are unchanged compare
+against it. Each run also does this restore before it syncs, for a clone a run
+left dirty without a record (one stopped by SIGKILL, or one that ran an older
+copy of the script). A run stopped by SIGHUP, SIGINT or SIGTERM exits 129, 130
+or 143 and is recorded like any other failure. The publish check refuses a
+`run_status.json` that is missing, unreadable, marked failed, or finished
+before this run's pipeline started. The GenInfo lane republishes
+`gen_info.json` from its stored snapshot when the published edition differs,
+as after a restore that put back an older edition.
+
+A rejected push keeps its local commit. While `origin/main` has not moved, the
+next run's pull changes nothing and its push carries that commit with its own;
+once `origin/main` has moved, the pull cannot fast-forward and the reset onto
+`origin/main` drops it (the next run regenerates the data).
+
+bash reads a script from the file it opened, as it runs, and the sync replaces
+the file, so a run goes on with the copy it started with. When the sync changes
+`run-update.sh`, the run executes the new copy from the top, once, keeping its
+lock. The run that first pulls the re-exec in is the exception: it started on
+the older copy, which has none, and runs that copy to the end. So the first run
+after the change that added this section runs the old script: no record, no
+restore and no publish check (the pipeline and tests it calls are already the
+new code). They start with the run after it.
 
 The published copy keeps the last run that passed; the page dates its data from
 that copy and reads **Stale**, with the reasons under the app bar, when the run

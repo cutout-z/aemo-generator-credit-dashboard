@@ -2,11 +2,12 @@
 
 The daily lane failed its pytest gate on 15 and 16 Dec 2026 and exited under `set -e`:
 nothing recorded which stage failed, and the rejected files stayed in docs/data, where the
-next run reads them as its baseline (continuity guard, last-known-good fallbacks, the
-processed-cache restore). deploy/run-update.sh now records any non-zero exit after the
-lock (stage, exit code) under .git/run-update, keeps the rejected files aside, and puts
-docs/data back to the last commit; it does the same restore before the pipeline, for a
-clone a run without this record left dirty.
+next run's `git add docs/data/` would publish any it does not rewrite, and its continuity
+guard reads them. deploy/run-update.sh now records any non-zero exit after the
+lock (stage, exit code, a signal included) under .git/run-update, keeps the rejected
+files aside, and puts docs/data back to the last commit; it does the same restore before
+the pipeline, for a clone a run without this record left dirty. When the sync changes
+the script, the run re-executes the new copy.
 
 Runs the real script and real git against a local bare origin. flock, the pipeline and
 pytest are stubs; src.run_status runs for real.
@@ -17,9 +18,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -38,10 +41,12 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM":
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 
-# The stub pipeline: changes a tracked file, adds an untracked one in a new folder, writes
-# this run's manifest, notes whether it started from a clean docs/data, exits PIPELINE_RC.
+# The stub pipeline: notes whether it started from a clean docs/data, changes a tracked
+# file and adds an untracked one in a new folder (PIPELINE_WRITES), writes this run's
+# manifest (PIPELINE_MANIFEST: ok, failed or none), sleeps PIPELINE_SLEEP seconds,
+# exits PIPELINE_RC.
 PIPELINE = """
-import os, subprocess, sys
+import os, subprocess, sys, time
 from pathlib import Path
 from src.run_status import LaneRun, build_manifest, write_run_manifest
 docs = Path("docs/data")
@@ -52,8 +57,13 @@ if os.environ.get("PIPELINE_WRITES", "1") == "1":
     (docs / "generators" / "A.json").write_text('{"rejected": true}')
     (docs / "offer_curves").mkdir(exist_ok=True)
     (docs / "offer_curves" / "new.json").write_text("{}")
+if os.environ.get("PIPELINE_MANIFEST", "ok") != "none":
     # months_back=3: unlike the seeded manifest even when both are written in the same second.
-    write_run_manifest(build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=3), docs)
+    m = build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=3)
+    if os.environ.get("PIPELINE_MANIFEST") == "failed":
+        m["run"]["result"] = "failed"
+    write_run_manifest(m, docs)
+time.sleep(float(os.environ.get("PIPELINE_SLEEP", "0")))
 sys.exit(int(os.environ["PIPELINE_RC"]))
 """
 
@@ -63,7 +73,8 @@ def _git(*args, cwd):
                           check=True).stdout.strip()
 
 
-def _setup(tmp_path: Path, *, result: str | None = None, manifest: bool = True) -> tuple[Path, Path]:
+def _setup(tmp_path: Path, *, result: str | None = None, finished: str | None = None,
+           with_script: bool = False) -> tuple[Path, Path]:
     origin = tmp_path / "origin.git"
     _git("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp_path)
     app = tmp_path / "app"
@@ -72,11 +83,15 @@ def _setup(tmp_path: Path, *, result: str | None = None, manifest: bool = True) 
     docs = app / "docs" / "data"
     (docs / "generators").mkdir(parents=True)
     (docs / "generators" / "A.json").write_text('{"published": true}')
-    if manifest:
-        m = build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=2)
-        if result:
-            m["run"]["result"] = result
-        write_run_manifest(m, docs)
+    m = build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=2)
+    if result:
+        m["run"]["result"] = result
+    if finished:
+        m["run"]["started_utc"] = m["run"]["finished_utc"] = finished
+    write_run_manifest(m, docs)
+    if with_script:  # the lanes run the clone's own copy
+        (app / "deploy").mkdir()
+        shutil.copy(SCRIPT, app / "deploy" / "run-update.sh")
     (app / ".gitignore").write_text("docs/data/ignored.tmp\n")
     _git("add", "-A", cwd=app)
     _git("commit", "-q", "-m", "seed", cwd=app)
@@ -84,8 +99,9 @@ def _setup(tmp_path: Path, *, result: str | None = None, manifest: bool = True) 
     return origin, app
 
 
-def _run(tmp_path: Path, origin: Path, app: Path, *, pipeline_rc: int = 0, pytest_rc: int = 0,
-         run_tests: str = "1", pipeline_writes: str = "1"):
+def _env(tmp_path: Path, app: Path, *, pipeline_rc: int = 0, pytest_rc: int = 0,
+         run_tests: str = "1", pipeline_writes: str = "1", pipeline_manifest: str = "ok",
+         pipeline_sleep: str = "0", **extra: str) -> dict:
     stub = tmp_path / "bin"
     stub.mkdir(exist_ok=True)
     (tmp_path / "pipeline.py").write_text(PIPELINE)
@@ -98,7 +114,7 @@ def _run(tmp_path: Path, origin: Path, app: Path, *, pipeline_rc: int = 0, pytes
     )
     for name in ("flock", "python"):
         (stub / name).chmod(0o755)
-    env = {
+    return {
         **GIT_ENV,
         "PATH": f"{stub}:{os.environ['PATH']}",
         "PYTHONPATH": str(ROOT),
@@ -106,12 +122,22 @@ def _run(tmp_path: Path, origin: Path, app: Path, *, pipeline_rc: int = 0, pytes
         "PYTHON": str(stub / "python"),
         "PIPELINE_RC": str(pipeline_rc),
         "PIPELINE_WRITES": pipeline_writes,
+        "PIPELINE_MANIFEST": pipeline_manifest,
+        "PIPELINE_SLEEP": pipeline_sleep,
         "PYTEST_RC": str(pytest_rc),
         "RUN_TESTS": run_tests,
         "RUN_RAW_CACHE_PRUNE": "0",
+        "PUSH_CHANGES": "1",
+        "RUN_STATE_DIR": str(app / ".git" / "run-update"),
+        "RUN_LOCK_FILE": str(app / ".git" / "run-update.lock"),
         "START_STATE": str(tmp_path / "start-state"),
+        **extra,
     }
-    return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
+
+
+def _run(tmp_path: Path, origin: Path, app: Path, *, script: Path = SCRIPT, **kwargs):
+    env = _env(tmp_path, app, **kwargs)
+    return subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=120)
 
 
 def _origin_head(origin: Path) -> str:
@@ -176,7 +202,17 @@ def test_a_rejected_push_is_recorded(tmp_path):
     record = _record(app)
     assert (record["stage"], record["exit_code"]) == ("push", run.returncode)
     assert _origin_head(origin) == seeded
-    assert _docs_status(app) == ""   # committed locally: the next run pushes it
+    assert _docs_status(app) == ""
+    local = _git("rev-parse", "HEAD", cwd=app)
+    assert local != seeded
+
+    # The commit stays local. While origin has not moved, the next run's pull is a no-op
+    # and its push carries that commit too. (Had origin moved, the pull could not
+    # fast-forward and the reset onto origin/main would drop it.)
+    hook.unlink()
+    again = _run(tmp_path, origin, app)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _git("merge-base", "--is-ancestor", local, "main", cwd=origin) == ""
 
 
 def test_a_passing_run_publishes(tmp_path):
@@ -204,6 +240,7 @@ def test_the_next_run_starts_from_the_last_commit(tmp_path):
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert (tmp_path / "start-state").read_text() == "", "the pipeline started from a dirty docs/data"
+    assert "offer_curves/left.json" not in _git("ls-tree", "-r", "--name-only", "main", cwd=origin)
     assert "left by an earlier run" in run.stdout
     assert _docs_status(app) == ""
     with tarfile.open(app / ".git" / "run-update" / "rejected-docs-data.tar.gz") as tar:
@@ -222,13 +259,82 @@ def test_a_recorded_failure_survives_a_later_passing_run(tmp_path):
 
 
 def test_a_manifest_marked_failed_is_never_published(tmp_path):
-    origin, app = _setup(tmp_path, result="failed")
+    origin, app = _setup(tmp_path)
     seeded = _origin_head(origin)
 
-    run = _run(tmp_path, origin, app, run_tests="0", pipeline_writes="0")
+    run = _run(tmp_path, origin, app, run_tests="0", pipeline_manifest="failed")
 
-    assert "REFUSING TO PUBLISH" in run.stderr
+    assert "says the run failed" in run.stderr
     _assert_failed_and_clean(run, origin, app, seeded, stage="publish-check", rc=1)
+
+
+def test_a_manifest_from_an_earlier_run_is_never_published(tmp_path):
+    """A pipeline that exits 0 without writing its manifest leaves the committed one."""
+    origin, app = _setup(tmp_path, finished="2026-12-14T21:40:00Z")
+    seeded = _origin_head(origin)
+
+    run = _run(tmp_path, origin, app, run_tests="0", pipeline_manifest="none")
+
+    assert "is not from this run" in run.stderr
+    _assert_failed_and_clean(run, origin, app, seeded, stage="publish-check", rc=1)
+
+
+@pytest.mark.parametrize("sig,rc", [(signal.SIGTERM, 143), (signal.SIGHUP, 129), (signal.SIGINT, 130)])
+def test_a_run_stopped_by_a_signal_is_recorded(tmp_path, sig, rc):
+    origin, app = _setup(tmp_path)
+    seeded = _origin_head(origin)
+    proc = subprocess.Popen(
+        ["bash", str(SCRIPT)], env=_env(tmp_path, app, pipeline_sleep="60"),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    manifest = app / "docs" / "data" / "run_status.json"
+    seeded_manifest = manifest.read_text()
+    deadline = time.monotonic() + 60
+    while manifest.read_text() == seeded_manifest:  # the pipeline is now in its sleep
+        assert proc.poll() is None and time.monotonic() < deadline, proc.communicate()
+        time.sleep(0.05)
+    os.killpg(proc.pid, sig)  # as a scheduler's stop or timeout does: the whole group
+    out, err = proc.communicate(timeout=60)
+
+    class Run:
+        returncode, stdout, stderr = proc.returncode, out, err
+
+    _assert_failed_and_clean(Run, origin, app, seeded, stage="pipeline", rc=rc)
+
+
+def _push_new_script(tmp_path: Path, origin: Path, marker: str) -> None:
+    """Change deploy/run-update.sh on origin, as a merged PR does."""
+    other = tmp_path / "other"
+    _git("clone", "-q", str(origin), str(other), cwd=tmp_path)
+    script = other / "deploy" / "run-update.sh"
+    script.write_text(script.read_text().replace(
+        "set -euo pipefail\n", f"set -euo pipefail\necho {marker}\n", 1))
+    _git("commit", "-q", "-am", "new script", cwd=other)
+    _git("push", "-q", "origin", "main", cwd=other)
+
+
+def test_a_run_whose_sync_changes_the_script_runs_the_new_copy(tmp_path):
+    origin, app = _setup(tmp_path, with_script=True)
+    _push_new_script(tmp_path, origin, "NEW-COPY-RUNNING")
+
+    run = _run(tmp_path, origin, app, script=app / "deploy" / "run-update.sh")
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "changed in the sync; running the new copy" in run.stdout
+    assert run.stdout.count("NEW-COPY-RUNNING") == 1  # once: no loop
+    assert _git("show", "main:docs/data/generators/A.json", cwd=origin) == '{"rejected": true}'
+
+
+def test_a_re_executed_run_does_not_re_execute_again(tmp_path):
+    origin, app = _setup(tmp_path, with_script=True)
+    _push_new_script(tmp_path, origin, "NEW-COPY-RUNNING")
+
+    run = _run(tmp_path, origin, app, script=app / "deploy" / "run-update.sh",
+               RUN_UPDATE_REEXEC="1")
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "changed again after a re-exec" in run.stderr
+    assert "NEW-COPY-RUNNING" not in run.stdout
 
 
 @pytest.mark.parametrize("content", [None, "{not json", json.dumps({"run": {}})])
@@ -242,3 +348,14 @@ def test_check_publishable_refuses_a_missing_or_unreadable_manifest(tmp_path, co
 def test_check_publishable_passes_a_valid_manifest(tmp_path):
     write_run_manifest(build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=2), tmp_path)
     assert _cli(["check-publishable", str(tmp_path)]) == 0
+
+
+def test_check_publishable_wants_a_manifest_from_this_run(tmp_path, capsys):
+    m = build_manifest({"geninfo": LaneRun(source="geninfo")}, months_back=2)
+    m["run"]["finished_utc"] = "2026-12-17T21:40:00Z"
+    write_run_manifest(m, tmp_path)
+    assert _cli(["check-publishable", str(tmp_path), "2026-12-17T21:15:00Z"]) == 0
+    assert _cli(["check-publishable", str(tmp_path), "2026-12-17T21:40:00Z"]) == 0
+    assert _cli(["check-publishable", str(tmp_path), "2026-12-17T21:40:01Z"]) == 1
+    assert "is not from this run" in capsys.readouterr().err
+    assert _cli(["check-publishable", str(tmp_path), "yesterday"]) == 1
