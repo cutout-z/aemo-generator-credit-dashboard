@@ -88,6 +88,16 @@ def test_predecessor_months_fold_into_the_successor():
     assert out[out["duid"] == "BW01"]["capacity_factor"].tolist() == [0.84]
 
 
+def test_merged_month_regional_average_is_weighted_like_the_captured_price():
+    # Sep 2024 with different averages: HPRG1 1000 MWh at $95 over its intervals, HPR1 2000 MWh
+    # at $80. A plain mean gave $87.50 against a captured price weighted 1:2.
+    m = _monthly()
+    m.loc[(m["duid"] == "HPR1") & (m["month"] == "2024-09"), "avg_rrp"] = 80.0
+    sep = merge_lineage_monthly(m, _generators()).set_index(["duid", "month"]).loc[("HPR1", "2024-09")]
+    assert sep["avg_rrp"] == round((95 * 1000 + 80 * 2000) / 3000, 2)
+    assert sep["price_capture_ratio"] == round(sep["captured_price"] / sep["avg_rrp"], 4)
+
+
 def test_successor_json_carries_the_merged_history_and_no_predecessor_file(tmp_path):
     gens = _generators()
     out_dir = tmp_path / "generators"
@@ -97,6 +107,8 @@ def test_successor_json_carries_the_merged_history_and_no_predecessor_file(tmp_p
     assert doc["monthly"]["months"] == ["2024-08", "2024-09", "2024-10"]
     assert doc["monthly"]["source_duids"] == ["HPRG1", "HPR1+HPRG1", "HPR1"]
     assert doc["predecessors"] == ["HPRG1"]
+    # Merged months weight avg_rrp by generation; the marker tells this file from older ones.
+    assert doc["monthly"]["lineage_avg_rrp_weighting"] == "generation"
     assert not (out_dir / "HPRG1.json").exists()
     index = json.loads((tmp_path / "index.json").read_text())
     assert "HPRG1" not in {e["duid"] for e in index}

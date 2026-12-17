@@ -189,6 +189,28 @@ def _settled_feather_rows(feather_rows: pd.DataFrame) -> list[str]:
     return months[: max(0, len(months) - MUTABLE_TAIL_MONTHS)]
 
 
+def _legacy_lineage_rrp(feather_rows: pd.DataFrame, raw: pd.DataFrame) -> pd.DataFrame:
+    """Merged lineage months as files built before credit-20261217-35 computed them.
+
+    Those files took a plain mean of the members' avg_rrp; files carrying
+    ``lineage_avg_rrp_weighting`` weight it by generation (src/lineage.py). Each
+    file is compared with the rule it was built with; once the lane republishes,
+    every successor file carries the marker and this is not used.
+    """
+    f = feather_rows.copy()
+    for i, row in f.iterrows():
+        src = row.get("source_duids")
+        if not isinstance(src, str) or "+" not in src:
+            continue
+        members = raw[raw["duid"].isin(src.split("+")) & (raw["month"].astype(str) == str(row["month"]))]
+        ar = members["avg_rrp"].dropna()
+        avg = round(float(ar.mean()), 2) if not ar.empty else None
+        f.at[i, "avg_rrp"] = avg
+        cp = row.get("captured_price")
+        f.at[i, "price_capture_ratio"] = round(cp / avg, 4) if cp is not None and pd.notna(cp) and avg else None
+    return f
+
+
 def _json_feather_monthly_mismatches(
     duid: str, json_monthly: dict, feather_rows: pd.DataFrame
 ) -> list[tuple]:
@@ -661,10 +683,10 @@ class TestJsonOutputs:
         capacity_factor) over the settled overlap of a deterministic sample, and
         fails when a selected JSON file is missing.
         """
-        agg = pd.read_feather(DATA_DIR / "monthly_aggregates.feather")
+        raw = pd.read_feather(DATA_DIR / "monthly_aggregates.feather")
         # Producer parity: the JSON of a successor unit carries its folded-in
         # predecessors (src/lineage.py), so compare against the same fold.
-        agg = merge_lineage_monthly(agg, pd.read_feather(DATA_DIR / "generators.feather"))
+        agg = merge_lineage_monthly(raw, pd.read_feather(DATA_DIR / "generators.feather"))
         with open(DOCS_DATA_DIR / "index.json") as f:
             idx = json.load(f)
 
@@ -693,6 +715,8 @@ class TestJsonOutputs:
                 all_coverage.append((entry["duid"], "feather data but no monthly block"))
                 continue
             feather_rows = agg[agg["duid"] == entry["duid"]].sort_values("month")
+            if "source_duids" in data["monthly"] and "lineage_avg_rrp_weighting" not in data["monthly"]:
+                feather_rows = _legacy_lineage_rrp(feather_rows, raw)
             mm = _json_feather_monthly_mismatches(entry["duid"], data["monthly"], feather_rows)
             all_mismatches.extend((entry["duid"],) + m for m in mm)
             # Coverage: every settled feather month must appear in the JSON.
