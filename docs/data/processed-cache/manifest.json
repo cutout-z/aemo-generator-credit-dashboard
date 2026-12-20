@@ -22,8 +22,8 @@
     },
     {
       "name": "generators.feather",
-      "sha256": "64053e9b29a1058ed398e172c551555920156e98d847d4d8518d0ec9c4e5f7dc",
-      "size_bytes": 42826
+      "sha256": "233348035325d7e65f021339dbee328b355ac384acd410452066ac8b5b4177ba",
+      "size_bytes": 42802
     },
     {
       "name": "market_factors_daily.feather",
