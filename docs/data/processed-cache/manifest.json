@@ -17,8 +17,8 @@
     },
     {
       "name": "fcas_factors.feather",
-      "sha256": "1b121041015a2fdb542284b8e47bdfbcd221eeb3da906f06803ece6ccebf556d",
-      "size_bytes": 233178
+      "sha256": "89ae557dbadd6a596af094ab6767450886b4d243ed8ab0abe06f64acdb298e37",
+      "size_bytes": 245586
     },
     {
       "name": "generators.feather",
@@ -47,8 +47,8 @@
     },
     {
       "name": "offer_factors.feather",
-      "sha256": "cfb2f6f37fe4e1d70ac18e2d80840672d19c253e05b01f64ef6557c89b6ed87c",
-      "size_bytes": 295114
+      "sha256": "85fe4e9039843e2056acc0cbdeac7b56d191155e73cd529901b42c6559a80413",
+      "size_bytes": 310754
     }
   ],
   "note": "Compact processed project history. Raw AEMO/NEMOSIS cache is intentionally excluded.",
