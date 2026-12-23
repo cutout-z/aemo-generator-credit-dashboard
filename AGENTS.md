@@ -198,8 +198,8 @@ versions), then runs three legs and prints `gate: OK` only when all pass: `pytes
 venv; `scripts/verify-design.py` (the proof page and `#ADPBA1` in a real browser); and
 `scripts/verify-interactions.py` (search, filters, period, fullscreen, CSV/XLSX, axis drag, deep links,
 duration switch, offer-day select, reorder, resize, phone scroll). The browser legs run under the base
-`python3`, which needs Playwright and its Chromium; the page-script tests need `node` (they skip
-without it, so a gate run without `node` proves less); the gate needs the network.
+`python3`, which needs Playwright and its Chromium; the page-script tests need `node` on `PATH`
+(setup fails without it so they cannot skip); the gate needs the network.
 
 Your bar is no new failure against the gate run on `origin/main` yourself. A bare `pytest` in a clone
 with no `data/` fails in `tests/test_outputs.py` and `tests/test_s311_mlf_provenance.py`, which read the
