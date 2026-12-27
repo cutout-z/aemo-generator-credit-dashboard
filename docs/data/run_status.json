@@ -7,20 +7,20 @@
  },
  "outputs": {
   "data_through_month": "2026-11",
-  "generator_files": 581,
+  "generator_files": 582,
   "peers_file": true,
   "peers_rule_version": 2,
   "processed_cache_snapshot": true
  },
  "run": {
-  "finished_utc": "2026-12-27T21:19:42Z",
+  "finished_utc": "2026-12-27T21:54:31Z",
   "mode": "incremental",
   "months_back": 2,
   "problems": [
    "aer_qa: degraded \u2014 AER edition 2026Q2 older than expected 2026Q3"
   ],
   "result": "degraded",
-  "started_utc": "2026-12-27T21:15:05Z"
+  "started_utc": "2026-12-27T21:50:02Z"
  },
  "schema_version": 1,
  "sources": {
